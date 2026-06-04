@@ -35,6 +35,15 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+
       - name: Create .env
         run: |
           echo "EXPO_PUBLIC_SUPABASE_URL=${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}" >> .env
@@ -47,31 +56,34 @@ jobs:
       - name: Make Gradle executable
         run: chmod +x android/gradlew
 
-      - name: Build debug APK
-        run: cd android && ./gradlew assembleDebug --no-daemon
+      - name: Build APK (JS bundle embedded)
+        run: cd android && ./gradlew assembleDebug -PbundleInDebug=true --no-daemon
+
+      - name: Rename APK
+        run: mv android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/marcus-vance.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: marcus-vance-android
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/marcus-vance.apk
           retention-days: 30
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: "Marcus Vance Android v1.0 (build ${{ github.run_number }})"
+          name: "Marcus — Android (build ${{ github.run_number }})"
           body: |
-            ## Marcus Vance Android APK
+            ## Marcus Android APK
 
-            **How to install:**
-            1. Download `marcus-vance.apk` below
-            2. On your Android phone, open Settings → Security → enable "Unknown sources" (or "Install unknown apps")
-            3. Open the downloaded APK and tap Install
+            **Comment installer :**
+            1. Télécharge `marcus-vance.apk` ci-dessous
+            2. Android : Paramètres → Sécurité → **Sources inconnues** (ou Installer des apps inconnues)
+            3. Ouvre l'APK → Installer
 
-            Built from commit ${{ github.sha }}
-          files: android/app/build/outputs/apk/debug/app-debug.apk
+            Built from `${{ github.sha }}`
+          files: android/app/build/outputs/apk/debug/marcus-vance.apk
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
