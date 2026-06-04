@@ -2,37 +2,52 @@ import { useEffect, useRef, useState } from 'react'
 import { View, Text, StyleSheet } from 'react-native'
 import { Stack } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
-import { Session } from '@supabase/supabase-js'
-import { supabase } from '../lib/supabase'
+import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { colors } from '../lib/theme'
-import { AudioPlayerProvider } from '../lib/audio-player'
+
+// Lazy imports to avoid module-level crashes
+let supabaseModule: typeof import('../lib/supabase') | null = null
+let audioModule: typeof import('../lib/audio-player') | null = null
 
 export default function RootLayout() {
-  const [session, setSession] = useState<Session | null>(null)
   const [ready, setReady] = useState(false)
+  const [authed, setAuthed] = useState(false)
+  const [AudioPlayerProvider, setAudioPlayerProvider] = useState<React.ComponentType<{ children: React.ReactNode }> | null>(null)
   const fallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
-    // Never stay blank — force ready after 4 seconds max
-    fallbackRef.current = setTimeout(() => setReady(true), 4000)
+    // Always show content after 5s max — no matter what
+    fallbackRef.current = setTimeout(() => setReady(true), 5000)
 
-    supabase.auth.getSession()
-      .then(({ data: { session } }) => {
-        setSession(session)
+    async function init() {
+      try {
+        // Load audio provider
+        const audioMod = await import('../lib/audio-player')
+        setAudioPlayerProvider(() => audioMod.AudioPlayerProvider)
+        audioModule = audioMod
+
+        // Load supabase and check session
+        const sbMod = await import('../lib/supabase')
+        supabaseModule = sbMod
+        const { data: { session } } = await sbMod.supabase.auth.getSession()
+        setAuthed(!!session)
+
+        // Listen for auth changes
+        sbMod.supabase.auth.onAuthStateChange((_event, session) => {
+          setAuthed(!!session)
+        })
+      } catch (e) {
+        // If anything fails, still show the app (login screen)
+        console.warn('Init error:', e)
+      } finally {
         setReady(true)
         if (fallbackRef.current) clearTimeout(fallbackRef.current)
-      })
-      .catch(() => {
-        setReady(true)
-        if (fallbackRef.current) clearTimeout(fallbackRef.current)
-      })
+      }
+    }
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-    })
+    init()
 
     return () => {
-      subscription.unsubscribe()
       if (fallbackRef.current) clearTimeout(fallbackRef.current)
     }
   }, [])
@@ -47,41 +62,43 @@ export default function RootLayout() {
     )
   }
 
+  const Wrapper = AudioPlayerProvider ?? (({ children }: { children: React.ReactNode }) => <>{children}</>)
+
   return (
-    <AudioPlayerProvider>
-      <StatusBar style="light" />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
-        {session ? (
-          <Stack.Screen name="(tabs)" />
-        ) : (
-          <Stack.Screen name="(auth)" />
-        )}
-        <Stack.Screen name="podcast/[id]" options={{ presentation: 'modal' }} />
-        <Stack.Screen name="course/[slug]" />
-      </Stack>
-    </AudioPlayerProvider>
+    <SafeAreaProvider>
+      <Wrapper>
+        <StatusBar style="light" />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
+          {authed ? (
+            <Stack.Screen name="(tabs)" />
+          ) : (
+            <Stack.Screen name="(auth)" />
+          )}
+          <Stack.Screen name="podcast/[id]" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="course/[slug]" />
+        </Stack>
+      </Wrapper>
+    </SafeAreaProvider>
   )
 }
 
 const s = StyleSheet.create({
   splash: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: '#0A0A0A',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 12,
   },
   splashMV: {
-    fontFamily: 'serif',
-    fontSize: 64,
+    fontSize: 72,
     fontWeight: '900',
-    color: colors.gold,
+    color: '#E8B84B',
     letterSpacing: -2,
   },
   splashName: {
-    fontFamily: 'Courier New',
     fontSize: 11,
     letterSpacing: 5,
-    color: colors.muted,
+    color: 'rgba(245,245,240,0.4)',
   },
 })

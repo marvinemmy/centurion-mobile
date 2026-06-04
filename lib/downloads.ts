@@ -1,7 +1,9 @@
-import * as FileSystem from 'expo-file-system/legacy'
+import * as FileSystem from 'expo-file-system'
 
-const DOWNLOAD_DIR = (FileSystem as any).documentDirectory
-  ? (FileSystem as any).documentDirectory + 'downloads/'
+// Use type assertion — documentDirectory exists on legacy API
+const fs = FileSystem as any
+const DOWNLOAD_DIR: string | undefined = fs.documentDirectory
+  ? fs.documentDirectory + 'downloads/'
   : undefined
 
 async function ensureDir() {
@@ -10,23 +12,27 @@ async function ensureDir() {
   if (!info.exists) await FileSystem.makeDirectoryAsync(DOWNLOAD_DIR, { intermediates: true })
 }
 
-function localPath(id: string) {
-  if (!DOWNLOAD_DIR) return ''
+function localPath(id: string): string | null {
+  if (!DOWNLOAD_DIR) return null
   return DOWNLOAD_DIR + id.replace(/[^a-z0-9]/gi, '_') + '.mp3'
 }
 
 export async function isDownloaded(id: string): Promise<boolean> {
   const path = localPath(id)
   if (!path) return false
-  const info = await FileSystem.getInfoAsync(path)
-  return info.exists
+  try {
+    const info = await FileSystem.getInfoAsync(path)
+    return info.exists
+  } catch { return false }
 }
 
 export async function getLocalUri(id: string): Promise<string | null> {
   const path = localPath(id)
   if (!path) return null
-  const info = await FileSystem.getInfoAsync(path)
-  return info.exists ? path : null
+  try {
+    const info = await FileSystem.getInfoAsync(path)
+    return info.exists ? path : null
+  } catch { return null }
 }
 
 export async function downloadAudio(
@@ -39,13 +45,13 @@ export async function downloadAudio(
   if (!dest) throw new Error('File system unavailable')
 
   const callback = onProgress
-    ? ({ totalBytesWritten, totalBytesExpectedToWrite }: { totalBytesWritten: number; totalBytesExpectedToWrite: number }) => {
-        if (totalBytesExpectedToWrite > 0)
-          onProgress(totalBytesWritten / totalBytesExpectedToWrite)
+    ? (data: any) => {
+        if (data.totalBytesExpectedToWrite > 0)
+          onProgress(data.totalBytesWritten / data.totalBytesExpectedToWrite)
       }
     : undefined
 
-  const dl = FileSystem.createDownloadResumable(remoteUri, dest, {}, callback)
+  const dl = (FileSystem as any).createDownloadResumable(remoteUri, dest, {}, callback)
   const result = await dl.downloadAsync()
   if (!result) throw new Error('Download failed')
   return result.uri
@@ -54,8 +60,10 @@ export async function downloadAudio(
 export async function deleteDownload(id: string): Promise<void> {
   const path = localPath(id)
   if (!path) return
-  const info = await FileSystem.getInfoAsync(path)
-  if (info.exists) await FileSystem.deleteAsync(path)
+  try {
+    const info = await FileSystem.getInfoAsync(path)
+    if (info.exists) await FileSystem.deleteAsync(path)
+  } catch {}
 }
 
 export async function getDownloadedSize(): Promise<string> {
@@ -63,15 +71,14 @@ export async function getDownloadedSize(): Promise<string> {
     if (!DOWNLOAD_DIR) return '0 MB'
     const info = await FileSystem.getInfoAsync(DOWNLOAD_DIR)
     if (!info.exists) return '0 MB'
-    // expo-file-system doesn't expose directory size directly — approximate via listing
     const files = await FileSystem.readDirectoryAsync(DOWNLOAD_DIR)
     let total = 0
     for (const file of files) {
-      const fi = await FileSystem.getInfoAsync(DOWNLOAD_DIR + file)
-      if (fi.exists && 'size' in fi) total += (fi as any).size ?? 0
+      try {
+        const fi = await FileSystem.getInfoAsync(DOWNLOAD_DIR + file)
+        if (fi.exists && 'size' in fi) total += (fi as any).size ?? 0
+      } catch {}
     }
     return total > 1e6 ? `${(total / 1e6).toFixed(1)} MB` : `${(total / 1e3).toFixed(0)} KB`
-  } catch {
-    return '0 MB'
-  }
+  } catch { return '0 MB' }
 }
