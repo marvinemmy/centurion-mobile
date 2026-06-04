@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { View, Text, StyleSheet } from 'react-native'
 import { Stack } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { Session } from '@supabase/supabase-js'
@@ -8,20 +9,43 @@ import { AudioPlayerProvider } from '../lib/audio-player'
 
 export default function RootLayout() {
   const [session, setSession] = useState<Session | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [ready, setReady] = useState(false)
+  const fallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-      setLoading(false)
-    })
+    // Never stay blank — force ready after 4 seconds max
+    fallbackRef.current = setTimeout(() => setReady(true), 4000)
+
+    supabase.auth.getSession()
+      .then(({ data: { session } }) => {
+        setSession(session)
+        setReady(true)
+        if (fallbackRef.current) clearTimeout(fallbackRef.current)
+      })
+      .catch(() => {
+        setReady(true)
+        if (fallbackRef.current) clearTimeout(fallbackRef.current)
+      })
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session)
     })
-    return () => subscription.unsubscribe()
+
+    return () => {
+      subscription.unsubscribe()
+      if (fallbackRef.current) clearTimeout(fallbackRef.current)
+    }
   }, [])
 
-  if (loading) return null
+  if (!ready) {
+    return (
+      <View style={s.splash}>
+        <StatusBar style="light" />
+        <Text style={s.splashMV}>MV</Text>
+        <Text style={s.splashName}>MARCUS VANCE</Text>
+      </View>
+    )
+  }
 
   return (
     <AudioPlayerProvider>
@@ -38,3 +62,26 @@ export default function RootLayout() {
     </AudioPlayerProvider>
   )
 }
+
+const s = StyleSheet.create({
+  splash: {
+    flex: 1,
+    backgroundColor: colors.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  splashMV: {
+    fontFamily: 'serif',
+    fontSize: 64,
+    fontWeight: '900',
+    color: colors.gold,
+    letterSpacing: -2,
+  },
+  splashName: {
+    fontFamily: 'Courier New',
+    fontSize: 11,
+    letterSpacing: 5,
+    color: colors.muted,
+  },
+})
