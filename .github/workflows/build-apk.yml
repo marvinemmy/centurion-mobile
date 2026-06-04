@@ -1,17 +1,46 @@
-name: Build Android APK
+name: Marcus App CI
 
 on:
   push:
     branches: [main, master]
   workflow_dispatch:
+    inputs:
+      build_apk:
+        description: 'Build new APK (for native changes)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build APK
+  # ── OTA UPDATE — runs on every push ──────────────────────────────────────
+  ota-update:
+    name: Publish OTA Update
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Publish OTA update
+        run: npx eas-cli update --auto --non-interactive
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+
+  # ── APK BUILD — only on manual dispatch with build_apk=true ─────────────
+  build-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && inputs.build_apk == true
 
     steps:
       - name: Checkout
@@ -50,7 +79,7 @@ jobs:
           echo "EXPO_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}" >> .env
           echo "EXPO_PUBLIC_APP_URL=https://marcusvance.com" >> .env
 
-      - name: Prebuild Android project
+      - name: Prebuild Android
         run: npx expo prebuild --platform android --clean --no-install
 
       - name: Make Gradle executable
@@ -62,7 +91,7 @@ jobs:
       - name: Rename APK
         run: mv android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/marcus-vance.apk
 
-      - name: Upload APK artifact
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: marcus-vance-android
@@ -77,12 +106,12 @@ jobs:
           body: |
             ## Marcus Android APK
 
-            **Comment installer :**
-            1. Télécharge `marcus-vance.apk` ci-dessous
-            2. Android : Paramètres → Sécurité → **Sources inconnues** (ou Installer des apps inconnues)
+            **Installer :**
+            1. Télécharge `marcus-vance.apk`
+            2. Android : Paramètres → Sécurité → Sources inconnues
             3. Ouvre l'APK → Installer
 
-            Built from `${{ github.sha }}`
+            > Les mises à jour du code s'appliquent automatiquement (OTA) sans réinstaller.
           files: android/app/build/outputs/apk/debug/marcus-vance.apk
           make_latest: true
         env:
