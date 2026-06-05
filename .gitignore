@@ -9,7 +9,7 @@ dist/
 web-build/
 expo-env.d.ts
 
-# Native
+# Native — générés par expo prebuild, ne pas committer
 .kotlin/
 *.orig.*
 *.jks
@@ -17,6 +17,8 @@ expo-env.d.ts
 *.p12
 *.key
 *.mobileprovision
+/ios
+/android
 
 # Metro
 .metro-health-check*
@@ -37,14 +39,7 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
-# iOS (generated)
-/ios
-
-# Android — build outputs only (source committed for GitHub Actions)
-/android/.cxx
-/android/app/build
-/android/build
-/android/.gradle
-
-# Production keystore — ne pas committer
+# Keystores — ne pas committer
 marcus-vance.keystore
+marcus-release.keystore
+marcus-vance-latest.apk
