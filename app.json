@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.marcusvance.app",
-      "jsEngine": "jsc",
+      "jsEngine": "hermes",
       "adaptiveIcon": {
         "backgroundColor": "#0A0A0A",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -29,8 +29,35 @@
     "plugins": [
       "expo-router",
       "expo-status-bar",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        { "icon": "./assets/icon.png", "color": "#C4963A" }
+      ],
+      [
+        "expo-image-picker",
+        { "photosPermission": "Accès à vos photos pour choisir une photo de profil." }
+      ],
+      [
+        "expo-updates",
+        { "launchWaitMs": 2000 }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 24
+          }
+        }
+      ]
     ],
+    "updates": {
+      "url": "https://u.expo.dev/b0db1ba4-a2d8-4b30-b8bb-9a5c27425ad3",
+      "checkAutomatically": "ON_LOAD"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "extra": {
       "router": {},
       "eas": {
