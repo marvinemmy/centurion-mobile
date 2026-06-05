@@ -1,25 +1,40 @@
-import { View, Text, StyleSheet } from 'react-native'
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { Tabs } from 'expo-router'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import * as Haptics from 'expo-haptics'
 import { colors } from '../../lib/theme'
+import { NewContentProvider, useNewContent } from '../../lib/NewContentContext'
 import MiniPlayer from '../../components/MiniPlayer'
 
-function TabIcon({ name, focused }: { name: string; focused: boolean }) {
-  const icons: Record<string, string> = {
-    index: '⌂',
-    courses: '▶',
-    podcasts: '◉',
-    ai: '✦',
-    profile: '◯',
-  }
+type TabConfig = { icon: string; label: string }
+const TAB_CONFIG: Record<string, TabConfig> = {
+  index:    { icon: '⌂', label: 'Accueil' },
+  courses:  { icon: '▶', label: 'Cours' },
+  ai:       { icon: '◈', label: 'AI' },
+  podcasts: { icon: '◉', label: 'Podcasts' },
+  profile:  { icon: '◯', label: 'Profil' },
+}
+
+function TabItem({ name, focused, badge }: { name: string; focused: boolean; badge?: number }) {
+  const cfg = TAB_CONFIG[name] ?? { icon: '·', label: name }
   return (
-    <View style={[s.icon, focused && s.iconActive]}>
-      <Text style={[s.iconText, focused && s.iconTextActive]}>{icons[name]}</Text>
+    <View style={t.item}>
+      {focused && <View style={[t.indicator, name === 'ai' && t.indicatorAI]} />}
+      <View style={t.iconWrap}>
+        <Text style={[t.icon, focused && t.iconActive, name === 'ai' && focused && t.iconAI]}>{cfg.icon}</Text>
+        {!!badge && badge > 0 && (
+          <View style={t.badge}>
+            <Text style={t.badgeText}>{badge > 9 ? '9+' : badge}</Text>
+          </View>
+        )}
+      </View>
+      <Text style={[t.label, focused && t.labelActive, name === 'ai' && focused && t.labelAI]}>{cfg.label}</Text>
     </View>
   )
 }
 
 function TabBar({ state, descriptors, navigation }: any) {
+  const { coursesBadge, podcastsBadge, clearCoursesBadge, clearPodcastsBadge } = useNewContent()
   return (
     <SafeAreaView edges={['bottom']} style={s.safeArea}>
       <MiniPlayer />
@@ -27,10 +42,22 @@ function TabBar({ state, descriptors, navigation }: any) {
         {state.routes.map((route: any, index: number) => {
           const { options } = descriptors[route.key]
           const focused = state.index === index
+          const badge = route.name === 'courses' ? coursesBadge : route.name === 'podcasts' ? podcastsBadge : 0
           return (
-            <View key={route.key} style={s.tabItem}>
-              {options.tabBarIcon?.({ focused, color: focused ? colors.gold2 : colors.dim, size: 24 })}
-            </View>
+            <TouchableOpacity
+              key={route.key}
+              style={s.tabBtn}
+              onPress={() => {
+                Haptics.selectionAsync()
+                if (route.name === 'courses') clearCoursesBadge()
+                if (route.name === 'podcasts') clearPodcastsBadge()
+                navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true })
+                if (!focused) navigation.navigate(route.name)
+              }}
+              activeOpacity={0.7}
+            >
+              {options.tabBarIcon?.({ focused, color: focused ? colors.gold2 : colors.dim, size: 20, badge })}
+            </TouchableOpacity>
           )
         })}
       </View>
@@ -40,25 +67,48 @@ function TabBar({ state, descriptors, navigation }: any) {
 
 export default function TabsLayout() {
   return (
-    <Tabs
-      tabBar={(props) => <TabBar {...props} />}
-      screenOptions={{ headerShown: false }}
-    >
-      <Tabs.Screen name="index" options={{ tabBarIcon: ({ focused }: { focused: boolean }) => <TabIcon name="index" focused={focused} /> }} />
-      <Tabs.Screen name="courses" options={{ tabBarIcon: ({ focused }: { focused: boolean }) => <TabIcon name="courses" focused={focused} /> }} />
-      <Tabs.Screen name="podcasts" options={{ tabBarIcon: ({ focused }: { focused: boolean }) => <TabIcon name="podcasts" focused={focused} /> }} />
-      <Tabs.Screen name="ai" options={{ tabBarIcon: ({ focused }: { focused: boolean }) => <TabIcon name="ai" focused={focused} /> }} />
-      <Tabs.Screen name="profile" options={{ tabBarIcon: ({ focused }: { focused: boolean }) => <TabIcon name="profile" focused={focused} /> }} />
-    </Tabs>
+    <NewContentProvider>
+      <Tabs tabBar={(props) => <TabBar {...props} />} screenOptions={{ headerShown: false }}>
+        <Tabs.Screen name="index"    options={{ tabBarIcon: ({ focused }: any) => <TabItem name="index" focused={focused} /> }} />
+        <Tabs.Screen name="courses"  options={{ tabBarIcon: ({ focused, badge }: any) => <TabItem name="courses" focused={focused} badge={badge} /> }} />
+        <Tabs.Screen name="ai"       options={{ tabBarIcon: ({ focused }: any) => <TabItem name="ai" focused={focused} /> }} />
+        <Tabs.Screen name="podcasts" options={{ tabBarIcon: ({ focused, badge }: any) => <TabItem name="podcasts" focused={focused} badge={badge} /> }} />
+        <Tabs.Screen name="profile"  options={{ tabBarIcon: ({ focused }: any) => <TabItem name="profile" focused={focused} /> }} />
+        {/* Hidden from tab bar — accessible via navigation */}
+        <Tabs.Screen name="search"   options={{ href: null }} />
+      </Tabs>
+    </NewContentProvider>
   )
 }
 
+const t = StyleSheet.create({
+  item: { alignItems: 'center', gap: 3, paddingVertical: 5, paddingHorizontal: 2, position: 'relative' },
+  indicator: {
+    position: 'absolute', top: 0,
+    width: 20, height: 2, borderRadius: 1,
+    backgroundColor: colors.gold,
+  },
+  indicatorAI: { backgroundColor: colors.purple },
+  iconWrap: { position: 'relative' },
+  icon: { fontSize: 16, color: colors.dim },
+  iconActive: { color: colors.gold2 },
+  iconAI: { color: colors.purple },
+  badge: {
+    position: 'absolute', top: -4, right: -8,
+    minWidth: 16, height: 16, borderRadius: 8,
+    backgroundColor: '#EF4444',
+    alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 3,
+    borderWidth: 1.5, borderColor: '#0A0A0A',
+  },
+  badgeText: { fontSize: 8, fontWeight: '900', color: '#fff', letterSpacing: 0 },
+  label: { fontFamily: 'Courier New', fontSize: 7, letterSpacing: 0.5, color: colors.dim },
+  labelActive: { color: colors.gold2 },
+  labelAI: { color: colors.purple },
+})
+
 const s = StyleSheet.create({
   safeArea: { backgroundColor: colors.bg1, borderTopWidth: 1, borderTopColor: colors.border },
-  bar: { flexDirection: 'row', height: 56 },
-  tabItem: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  icon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  iconActive: {},
-  iconText: { fontSize: 18, color: colors.dim },
-  iconTextActive: { color: colors.gold2 },
+  bar: { flexDirection: 'row', height: 54 },
+  tabBtn: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 })

@@ -1,0 +1,109 @@
+import { useEffect, useRef } from 'react'
+import { View, Text, TouchableOpacity, StyleSheet, Animated } from 'react-native'
+import { colors } from '../lib/theme'
+
+type Props = {
+  icon: string
+  title: string
+  subtitle: string
+  actionLabel?: string
+  onAction?: () => void
+  variant?: 'default' | 'search' | 'favorites' | 'locked' | 'empty'
+}
+
+const VARIANT_CONFIG = {
+  default: { accent: colors.gold, ring: 'rgba(196,150,58,0.15)', dots: colors.gold2 },
+  search:  { accent: colors.info, ring: 'rgba(96,165,250,0.15)', dots: colors.info },
+  favorites: { accent: '#FF6B8A', ring: 'rgba(255,107,138,0.15)', dots: '#FF6B8A' },
+  locked: { accent: colors.gold2, ring: 'rgba(224,184,106,0.12)', dots: colors.muted },
+  empty:  { accent: colors.muted, ring: 'rgba(245,245,240,0.06)', dots: colors.dim },
+}
+
+export default function EmptyState({ icon, title, subtitle, actionLabel, onAction, variant = 'default' }: Props) {
+  const pulse = useRef(new Animated.Value(1)).current
+  const fadeIn = useRef(new Animated.Value(0)).current
+  const cfg = VARIANT_CONFIG[variant]
+
+  useEffect(() => {
+    Animated.timing(fadeIn, { toValue: 1, duration: 380, useNativeDriver: true }).start()
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1.06, duration: 1800, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 1, duration: 1800, useNativeDriver: true }),
+      ])
+    ).start()
+  }, [])
+
+  return (
+    <Animated.View style={[s.root, { opacity: fadeIn }]}>
+      {/* Decorative outer ring */}
+      <View style={[s.outerRing, { borderColor: cfg.ring }]}>
+        {/* Decorative corner dots */}
+        <View style={[s.dot, s.dotTL, { backgroundColor: cfg.dots }]} />
+        <View style={[s.dot, s.dotTR, { backgroundColor: cfg.dots }]} />
+        <View style={[s.dot, s.dotBL, { backgroundColor: cfg.dots }]} />
+        <View style={[s.dot, s.dotBR, { backgroundColor: cfg.dots }]} />
+
+        {/* Pulsing icon container */}
+        <Animated.View style={[s.iconOuter, { borderColor: cfg.ring, transform: [{ scale: pulse }] }]}>
+          <View style={[s.iconInner, { backgroundColor: cfg.ring, borderColor: 'rgba(255,255,255,0.06)' }]}>
+            <Text style={s.icon}>{icon}</Text>
+          </View>
+        </Animated.View>
+      </View>
+
+      {/* Decorative dashes below icon */}
+      <View style={s.dashRow}>
+        {[0, 1, 2].map(i => (
+          <View key={i} style={[s.dash, { backgroundColor: cfg.dots, opacity: 0.3 + i * 0.15 }]} />
+        ))}
+      </View>
+
+      <Text style={s.title}>{title}</Text>
+      <Text style={s.subtitle}>{subtitle}</Text>
+
+      {actionLabel && onAction ? (
+        <TouchableOpacity style={[s.btn, { borderColor: cfg.accent + '60' }]} onPress={onAction} activeOpacity={0.7}>
+          <Text style={[s.btnText, { color: cfg.accent }]}>{actionLabel}</Text>
+        </TouchableOpacity>
+      ) : null}
+    </Animated.View>
+  )
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 60, paddingHorizontal: 40 },
+
+  outerRing: {
+    width: 140, height: 140, borderRadius: 70,
+    borderWidth: 1, alignItems: 'center', justifyContent: 'center',
+    marginBottom: 20, position: 'relative',
+  },
+  dot: { position: 'absolute', width: 5, height: 5, borderRadius: 3 },
+  dotTL: { top: 12, left: 12 },
+  dotTR: { top: 12, right: 12 },
+  dotBL: { bottom: 12, left: 12 },
+  dotBR: { bottom: 12, right: 12 },
+
+  iconOuter: {
+    width: 100, height: 100, borderRadius: 50,
+    borderWidth: 1, alignItems: 'center', justifyContent: 'center',
+  },
+  iconInner: {
+    width: 78, height: 78, borderRadius: 39,
+    borderWidth: 1, alignItems: 'center', justifyContent: 'center',
+  },
+  icon: { fontSize: 30 },
+
+  dashRow: { flexDirection: 'row', gap: 6, marginBottom: 20 },
+  dash: { width: 20, height: 2, borderRadius: 1 },
+
+  title: { fontSize: 20, fontWeight: '900', color: colors.fg, letterSpacing: -0.5, marginBottom: 10, textAlign: 'center' },
+  subtitle: { fontSize: 13, color: colors.muted, lineHeight: 20, textAlign: 'center', marginBottom: 28 },
+
+  btn: {
+    borderWidth: 1, borderRadius: 100,
+    paddingHorizontal: 28, paddingVertical: 13,
+  },
+  btnText: { fontFamily: 'Courier New', fontSize: 11, letterSpacing: 1.5, fontWeight: '600' },
+})

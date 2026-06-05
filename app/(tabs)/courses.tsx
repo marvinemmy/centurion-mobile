@@ -1,9 +1,20 @@
-import { useEffect, useState } from 'react'
-import { View, Text, FlatList, TouchableOpacity, TextInput, StyleSheet, ActivityIndicator } from 'react-native'
+import { useEffect, useState, useCallback, useRef } from 'react'
+import {
+  View, Text, FlatList, TouchableOpacity, TextInput,
+  StyleSheet, RefreshControl,
+} from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { router } from 'expo-router'
+import * as Haptics from 'expo-haptics'
 import { supabase } from '../../lib/supabase'
 import { colors } from '../../lib/theme'
+import { useDebounce } from '../../lib/useDebounce'
+import { useContribution } from '../../lib/useContribution'
+import { useFavorites } from '../../lib/useFavorites'
+import OfflineBanner from '../../components/OfflineBanner'
+import EmptyState from '../../components/EmptyState'
+import { SkeletonCourse } from '../../components/SkeletonLoader'
+import { getCached, setCached } from '../../lib/cache'
 
 type Course = {
   id: string
@@ -11,96 +22,238 @@ type Course = {
   title: string
   excerpt: string | null
   category: string
+  min_contribution: number | null
 }
 
-const CATS = ['All', 'Marketing', 'Funnels', 'Business', 'Content', 'Mindset']
+const CATS = ['Tous', 'Marketing', 'Funnels', 'Business', 'Content', 'Mindset']
 
 const CAT_COLORS: Record<string, string> = {
   marketing: '#3B82F6', funnels: '#8B5CF6', business: '#10B981',
   content: '#F59E0B', mindset: '#EC4899',
 }
 
+const CAT_CHIP_COLORS: Record<string, { border: string; bg: string; text: string }> = {
+  Tous:      { border: 'rgba(255,255,255,0.12)', bg: 'transparent', text: 'rgba(245,245,240,0.5)' },
+  Marketing: { border: 'rgba(59,130,246,0.4)', bg: 'rgba(59,130,246,0.08)', text: '#60A5FA' },
+  Funnels:   { border: 'rgba(139,92,246,0.4)', bg: 'rgba(139,92,246,0.08)', text: '#A78BFA' },
+  Business:  { border: 'rgba(16,185,129,0.4)', bg: 'rgba(16,185,129,0.08)', text: '#34D399' },
+  Content:   { border: 'rgba(245,158,11,0.4)', bg: 'rgba(245,158,11,0.08)', text: '#FCD34D' },
+  Mindset:   { border: 'rgba(236,72,153,0.4)', bg: 'rgba(236,72,153,0.08)', text: '#F472B6' },
+}
+
+type SortMode = 'az' | 'category'
+
 export default function CoursesScreen() {
   const [courses, setCourses] = useState<Course[]>([])
   const [query, setQuery] = useState('')
-  const [activeCat, setActiveCat] = useState('All')
+  const [activeCat, setActiveCat] = useState('Tous')
+  const [sortMode, setSortMode] = useState<SortMode>('az')
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const listRef = useRef<FlatList<Course>>(null)
+  const [fetchError, setFetchError] = useState(false)
+  const [showFavOnly, setShowFavOnly] = useState(false)
+  const debouncedQuery = useDebounce(query, 250)
+  const contrib = useContribution()
+  const { isFavorite, toggle: toggleFav } = useFavorites('course')
 
-  useEffect(() => {
-    supabase
-      .from('courses')
-      .select('id, slug, title, excerpt, category')
-      .order('title')
-      .then(({ data }) => {
-        setCourses(data ?? [])
-        setLoading(false)
-      })
-  }, [])
+  const { refresh: refreshContrib } = contrib
+
+  const loadData = useCallback(async (skipCache = false) => {
+    try {
+      setFetchError(false)
+      let hadCache = false
+      if (!skipCache) {
+        const cached = await getCached<Course[]>('courses_list')
+        if (cached) { setCourses(cached); setLoading(false); hadCache = true }
+      }
+
+      const [coursesRes] = await Promise.all([
+        supabase.from('courses').select('id, slug, title, excerpt, category, min_contribution').order('title'),
+        refreshContrib(),
+      ])
+      if (coursesRes.error) {
+        if (!hadCache) setFetchError(true)
+        return
+      }
+      const data = coursesRes.data ?? []
+      setCourses(data)
+      await setCached('courses_list', data)
+    } catch {
+      setFetchError(true)
+    }
+  }, [refreshContrib])
+
+  useEffect(() => { loadData().finally(() => setLoading(false)) }, [loadData])
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true)
+    await loadData(true)
+    setRefreshing(false)
+  }, [loadData])
 
   const filtered = courses.filter(c => {
-    const matchCat = activeCat === 'All' || c.category?.toLowerCase() === activeCat.toLowerCase()
-    const matchQ = !query.trim() || c.title.toLowerCase().includes(query.toLowerCase())
-    return matchCat && matchQ
+    const matchCat = activeCat === 'Tous' || c.category?.toLowerCase() === activeCat.toLowerCase()
+    const matchQ = !debouncedQuery.trim() || c.title.toLowerCase().includes(debouncedQuery.toLowerCase())
+    const matchFav = !showFavOnly || isFavorite(c.id)
+    return matchCat && matchQ && matchFav
+  }).sort((a, b) => {
+    if (sortMode === 'category') {
+      const catCmp = (a.category ?? '').localeCompare(b.category ?? '')
+      return catCmp !== 0 ? catCmp : a.title.localeCompare(b.title)
+    }
+    return a.title.localeCompare(b.title)
   })
+
+  const contribScore = contrib.score
+
+  const renderItem = useCallback(({ item }: { item: Course }) => {
+    const locked = (item.min_contribution ?? 0) > contribScore
+    const fav = isFavorite(item.id)
+    const accent = CAT_COLORS[item.category?.toLowerCase()] ?? colors.gold2
+    return (
+      <TouchableOpacity
+        style={[s.item, locked && s.itemLocked]}
+        onPress={() => {
+          if (!locked) {
+            Haptics.selectionAsync()
+            router.push({ pathname: '/course/[slug]', params: { slug: item.slug } })
+          }
+        }}
+        activeOpacity={locked ? 1 : 0.7}
+      >
+        <View style={[s.dot, { backgroundColor: locked ? colors.dim : accent }]} />
+        <View style={s.itemBody}>
+          <View style={s.catRow}>
+            <Text style={s.cat}>{item.category?.toUpperCase()}</Text>
+            {locked && (
+              <View style={s.lockPill}>
+                <Text style={s.lockPillText}>🔒 {item.min_contribution}%</Text>
+              </View>
+            )}
+          </View>
+          <Text style={[s.itemTitle, locked && s.lockedText]}>{item.title}</Text>
+          {!locked && item.excerpt ? <Text style={s.excerpt} numberOfLines={2}>{item.excerpt}</Text> : null}
+        </View>
+        {!locked && (
+          <TouchableOpacity onPress={() => { Haptics.selectionAsync(); toggleFav(item.id) }} style={s.favBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Text style={[s.favIcon, fav && s.favIconActive]}>{fav ? '♥' : '♡'}</Text>
+          </TouchableOpacity>
+        )}
+      </TouchableOpacity>
+    )
+  }, [contribScore, isFavorite, toggleFav])
 
   return (
     <SafeAreaView style={s.root} edges={['top']}>
+      <OfflineBanner />
+
       <View style={s.header}>
-        <Text style={s.eyebrow}>LIBRARY</Text>
-        <Text style={s.title}>Courses</Text>
+        <View style={s.headerTop}>
+          <Text style={s.eyebrow}>BIBLIOTHÈQUE</Text>
+          <View style={s.headerActions}>
+            <TouchableOpacity
+              style={s.sortBtn}
+              onPress={() => {
+                Haptics.selectionAsync()
+                setSortMode(m => m === 'az' ? 'category' : 'az')
+                setTimeout(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }), 50)
+              }}
+            >
+              <Text style={s.sortBtnText}>{sortMode === 'az' ? 'A–Z' : 'Cat.'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[s.favFilter, showFavOnly && s.favFilterActive]}
+              onPress={() => { Haptics.selectionAsync(); setShowFavOnly(v => !v) }}
+              accessibilityRole="button"
+              accessibilityLabel={showFavOnly ? "Voir tous les cours" : "Voir mes favoris"}
+            >
+              <Text style={[s.favFilterText, showFavOnly && s.favFilterTextActive]}>♥ Favoris</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+        <Text style={s.title}>Cours</Text>
         <TextInput
           style={s.search}
-          placeholder="Search courses…"
+          placeholder="Rechercher…"
           placeholderTextColor={colors.dim}
           value={query}
           onChangeText={setQuery}
+          returnKeyType="search"
         />
       </View>
 
       <View style={s.cats}>
         <FlatList
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          data={CATS}
-          keyExtractor={c => c}
-          contentContainerStyle={{ paddingHorizontal: 24, gap: 8 }}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              style={[s.catBtn, activeCat === item && s.catBtnActive]}
-              onPress={() => setActiveCat(item)}
-            >
-              <Text style={[s.catText, activeCat === item && s.catTextActive]}>{item}</Text>
-            </TouchableOpacity>
-          )}
-        />
-      </View>
-
-      {loading ? (
-        <ActivityIndicator color={colors.gold2} style={{ marginTop: 60 }} />
-      ) : (
-        <FlatList
-          data={filtered}
-          keyExtractor={item => item.id}
-          contentContainerStyle={s.list}
-          ItemSeparatorComponent={() => <View style={s.sep} />}
+          horizontal showsHorizontalScrollIndicator={false}
+          data={CATS} keyExtractor={c => c}
+          contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
           renderItem={({ item }) => {
-            const accent = CAT_COLORS[item.category] ?? colors.gold2
+            const chip = CAT_CHIP_COLORS[item] ?? CAT_CHIP_COLORS.Tous
+            const isActive = activeCat === item
             return (
               <TouchableOpacity
-                style={s.item}
-                onPress={() => router.push({ pathname: '/course/[slug]', params: { slug: item.slug } })}
+                style={[s.catBtn, isActive && { borderColor: chip.border, backgroundColor: chip.bg }]}
+                onPress={() => {
+                  Haptics.selectionAsync()
+                  setActiveCat(item)
+                  setTimeout(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }), 50)
+                }}
               >
-                <View style={[s.dot, { backgroundColor: accent }]} />
-                <View style={s.itemBody}>
-                  <Text style={s.cat}>{item.category?.toUpperCase()}</Text>
-                  <Text style={s.itemTitle}>{item.title}</Text>
-                  {item.excerpt ? <Text style={s.excerpt} numberOfLines={2}>{item.excerpt}</Text> : null}
-                </View>
-                <Text style={s.arrow}>→</Text>
+                <Text style={[s.catText, isActive && { color: chip.text }]}>{item}</Text>
               </TouchableOpacity>
             )
           }}
-          ListEmptyComponent={<Text style={s.empty}>No courses found.</Text>}
+        />
+      </View>
+
+      <View style={s.contrib}>
+        <Text style={s.contribLabel}>P2P {contrib.tierLabel.toUpperCase()}</Text>
+        <View style={s.contribBar}>
+          <View style={[s.contribFill, { width: `${contrib.score}%` as any }]} />
+        </View>
+        <Text style={s.contribValue}>{contrib.score}%</Text>
+        {!loading && (activeCat !== 'Tous' || query || showFavOnly) && (
+          <Text style={s.resultCount}>{filtered.length}</Text>
+        )}
+      </View>
+
+      {loading ? (
+        <View style={{ paddingTop: 8 }}>
+          {[1, 2, 3, 4, 5].map(i => <SkeletonCourse key={i} />)}
+        </View>
+      ) : fetchError ? (
+        <EmptyState
+          icon="⚠"
+          title="Erreur de chargement"
+          subtitle="Impossible de récupérer les cours. Vérifiez votre connexion."
+          variant="empty"
+          actionLabel="↻ Réessayer"
+          onAction={() => { setLoading(true); loadData().finally(() => setLoading(false)) }}
+        />
+      ) : (
+        <FlatList
+          ref={listRef}
+          data={filtered}
+          keyExtractor={item => item.id}
+          contentContainerStyle={filtered.length === 0 ? s.emptyContainer : { paddingBottom: 16 }}
+          ItemSeparatorComponent={() => <View style={s.sep} />}
+          renderItem={renderItem}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.gold} />}
+          ListEmptyComponent={
+            <EmptyState
+              icon={showFavOnly ? '♥' : query ? '🔍' : '▶'}
+              title={showFavOnly ? 'Aucun favori' : query ? 'Aucun résultat' : 'Aucun cours'}
+              subtitle={
+                showFavOnly ? 'Ajoutez des cours à vos favoris avec le bouton ♡'
+                : query ? `Aucun cours ne correspond à "${debouncedQuery}"`
+                : 'Le contenu sera disponible prochainement.'
+              }
+              variant={showFavOnly ? 'favorites' : query ? 'search' : 'empty'}
+              actionLabel={showFavOnly ? 'Voir tous' : query ? 'Effacer' : undefined}
+              onAction={showFavOnly ? () => setShowFavOnly(false) : query ? () => setQuery('') : undefined}
+            />
+          }
         />
       )}
     </SafeAreaView>
@@ -109,30 +262,44 @@ export default function CoursesScreen() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  header: {
-    paddingHorizontal: 24, paddingTop: 32, paddingBottom: 16,
-    borderBottomWidth: 1, borderBottomColor: colors.border, gap: 16,
-  },
+  header: { paddingHorizontal: 24, paddingTop: 28, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: colors.border, gap: 12 },
+  headerTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  sortBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: 100, paddingHorizontal: 10, paddingVertical: 5 },
+  sortBtnText: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 1, color: colors.dim },
   eyebrow: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 3, color: colors.muted },
+  favFilter: { borderWidth: 1, borderColor: colors.border, borderRadius: 100, paddingHorizontal: 12, paddingVertical: 5 },
+  favFilterActive: { borderColor: '#FF6B8A', backgroundColor: 'rgba(255,107,138,0.08)' },
+  favFilterText: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 1, color: colors.dim },
+  favFilterTextActive: { color: '#FF6B8A' },
   title: { fontSize: 32, fontWeight: '900', color: colors.fg, letterSpacing: -1 },
-  search: {
-    backgroundColor: colors.bg1, borderWidth: 1, borderColor: colors.border,
-    borderRadius: 8, paddingHorizontal: 14, paddingVertical: 12,
-    color: colors.fg, fontSize: 14,
-  },
-  cats: { paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: colors.border },
+  search: { backgroundColor: colors.bg1, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 12, color: colors.fg, fontSize: 14 },
+  cats: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: colors.border },
   catBtn: { paddingHorizontal: 16, paddingVertical: 7, borderRadius: 100, borderWidth: 1, borderColor: colors.border },
   catBtnActive: { borderColor: colors.gold, backgroundColor: 'rgba(196,150,58,0.08)' },
   catText: { fontFamily: 'Courier New', fontSize: 10, letterSpacing: 2, color: colors.muted },
   catTextActive: { color: colors.gold2 },
-  list: { paddingHorizontal: 24 },
-  sep: { height: 1, backgroundColor: colors.border },
-  item: { paddingVertical: 18, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  contrib: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 24, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border },
+  contribLabel: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 1, color: colors.muted },
+  contribBar: { flex: 1, height: 3, backgroundColor: colors.border, borderRadius: 2, overflow: 'hidden' },
+  contribFill: { height: '100%', backgroundColor: colors.gold, borderRadius: 2 },
+  contribValue: { fontFamily: 'Courier New', fontSize: 10, color: colors.gold2 },
+  resultCount: { fontFamily: 'Courier New', fontSize: 10, color: colors.muted, marginLeft: 6 },
+  emptyContainer: { flex: 1 },
+  sep: { height: 1, backgroundColor: colors.border, marginLeft: 24 },
+  item: { paddingVertical: 18, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 24 },
+  itemLocked: { opacity: 0.55 },
   dot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0, marginTop: 2 },
   itemBody: { flex: 1, gap: 3 },
+  catRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   cat: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 2, color: colors.muted },
+  lockPill: { backgroundColor: 'rgba(196,150,58,0.12)', borderWidth: 1, borderColor: 'rgba(196,150,58,0.25)', borderRadius: 100, paddingHorizontal: 7, paddingVertical: 2 },
+  lockPillText: { fontFamily: 'Courier New', fontSize: 8, color: colors.gold2, letterSpacing: 0.5 },
   itemTitle: { fontSize: 15, fontWeight: '700', color: colors.fg, letterSpacing: -0.2 },
+  lockedText: { color: colors.dim },
   excerpt: { fontSize: 12, color: colors.dim, lineHeight: 17 },
-  arrow: { color: colors.dim, fontSize: 14 },
-  empty: { color: colors.muted, textAlign: 'center', marginTop: 60, fontSize: 14 },
+  lockBadge: { fontSize: 11, color: colors.gold2, marginTop: 4 },
+  favBtn: { padding: 4 },
+  favIcon: { fontSize: 18, color: colors.dim },
+  favIconActive: { color: '#FF6B8A' },
 })

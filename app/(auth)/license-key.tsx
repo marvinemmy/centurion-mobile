@@ -1,0 +1,202 @@
+import { useState, useRef, useEffect } from 'react'
+import {
+  View, Text, TextInput, TouchableOpacity, StyleSheet,
+  KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Animated,
+} from 'react-native'
+import * as Haptics from 'expo-haptics'
+import { supabase } from '../../lib/supabase'
+import { colors } from '../../lib/theme'
+
+type Status = 'idle' | 'checking' | 'success' | 'error'
+
+export default function LicenseKeyScreen() {
+  const [key, setKey] = useState('')
+  const [status, setStatus] = useState<Status>('idle')
+  const [nodeId, setNodeId] = useState('')
+  const [errorMsg, setErrorMsg] = useState('')
+  const pulseAnim = useRef(new Animated.Value(1)).current
+  const glowAnim = useRef(new Animated.Value(0)).current
+
+  useEffect(() => {
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.08, duration: 1200, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 1200, useNativeDriver: true }),
+      ])
+    ).start()
+  }, [pulseAnim])
+
+  useEffect(() => {
+    if (status === 'success') {
+      Animated.timing(glowAnim, { toValue: 1, duration: 600, useNativeDriver: false }).start()
+    }
+  }, [status, glowAnim])
+
+  function formatKey(raw: string) {
+    const clean = raw.replace(/[^A-Z0-9]/gi, '').toUpperCase()
+    const parts = []
+    for (let i = 0; i < clean.length && i < 16; i += 4) {
+      parts.push(clean.slice(i, i + 4))
+    }
+    return parts.join('-')
+  }
+
+  async function handleActivate() {
+    const trimmed = key.trim().toUpperCase()
+    if (!trimmed) { setErrorMsg('Entrez votre clé de licence.'); return }
+    setStatus('checking')
+    setErrorMsg('')
+
+    try {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) throw new Error('Non connecté')
+
+      const { data: lic, error } = await supabase
+        .from('license_keys')
+        .select('id, max_activations, activations_count')
+        .eq('key', trimmed)
+        .single()
+
+      if (error || !lic) throw new Error('Clé invalide ou inexistante')
+      if ((lic.activations_count ?? 0) >= (lic.max_activations ?? 1)) {
+        throw new Error('Cette clé a atteint sa limite d\'activations')
+      }
+
+      const nid = `MV-${user.id.slice(0, 4).toUpperCase()}-${user.id.slice(4, 8).toUpperCase()}-NODE`
+
+      await supabase.from('license_activations').insert({
+        license_key_id: lic.id,
+        user_id: user.id,
+        node_id: nid,
+        activated_at: new Date().toISOString(),
+      })
+
+      await supabase.from('profiles').upsert({
+        id: user.id,
+        license_key: trimmed,
+        node_id: nid,
+      })
+
+      setNodeId(nid)
+      setStatus('success')
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
+    } catch (e: any) {
+      setStatus('error')
+      setErrorMsg(e.message ?? 'Activation échouée. Réessayez.')
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
+    }
+  }
+
+  const nodeBorderColor = glowAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['rgba(255,255,255,0.08)', 'rgba(74,222,128,0.4)'],
+  })
+
+  const nodeBg = glowAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [colors.bg2, 'rgba(74,222,128,0.06)'],
+  })
+
+  if (status === 'success') {
+    return (
+      <View style={s.root}>
+        <View style={s.inner}>
+          <Text style={s.logo}>MARCUS VANCE</Text>
+          <Animated.View style={[s.nodeCard, { borderColor: nodeBorderColor, backgroundColor: nodeBg }]}>
+            <Animated.View style={[s.nodeOrb, { transform: [{ scale: pulseAnim }] }]}>
+              <View style={s.nodeOrbInner} />
+            </Animated.View>
+            <Text style={s.nodeLabel}>NŒUD ACTIF</Text>
+            <Text style={s.nodeIdText}>{nodeId}</Text>
+          </Animated.View>
+          <Text style={s.successTitle}>Bienvenue dans le réseau</Text>
+          <Text style={s.successBody}>Votre nœud est maintenant enregistré et actif. Votre contribution au réseau P2P débloque progressivement l'accès au contenu.</Text>
+        </View>
+      </View>
+    )
+  }
+
+  return (
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={s.root}>
+      <View style={s.inner}>
+        <Text style={s.logo}>MARCUS VANCE</Text>
+        <Text style={s.title}>Activer la licence</Text>
+        <Text style={s.body}>Entrez votre clé pour activer votre nœud P2P et accéder à la plateforme.</Text>
+
+        <View style={s.nodePreview}>
+          <Text style={s.nodePreviewLabel}>NŒUD P2P</Text>
+          <View style={s.nodePreviewRow}>
+            <View style={[s.dot, status === 'checking' && s.dotChecking]} />
+            <Text style={s.nodePreviewStatus}>
+              {status === 'checking' ? 'Vérification en cours…' : status === 'error' ? 'Activation échouée' : 'En attente d\'activation'}
+            </Text>
+          </View>
+        </View>
+
+        <View style={s.inputWrap}>
+          <TextInput
+            style={[s.input, status === 'error' && s.inputError]}
+            placeholder="MV-XXXX-XXXX-XXXX"
+            placeholderTextColor={colors.dim}
+            value={key}
+            onChangeText={v => {
+              setKey(formatKey(v))
+              setStatus('idle')
+              setErrorMsg('')
+            }}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            maxLength={19}
+            autoFocus
+          />
+          {errorMsg ? <Text style={s.errorText}>{errorMsg}</Text> : null}
+        </View>
+
+        <TouchableOpacity
+          style={[s.btn, (status === 'checking' || !key) && s.btnOff]}
+          onPress={handleActivate}
+          disabled={status === 'checking' || !key}
+        >
+          {status === 'checking'
+            ? <ActivityIndicator color="#0A0A0A" />
+            : <Text style={s.btnText}>Activer le nœud →</Text>
+          }
+        </TouchableOpacity>
+
+        <TouchableOpacity onPress={() => supabase.auth.signOut()} style={s.link}>
+          <Text style={s.linkText}>Se déconnecter</Text>
+        </TouchableOpacity>
+      </View>
+    </KeyboardAvoidingView>
+  )
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.bg },
+  inner: { flex: 1, paddingHorizontal: 28, justifyContent: 'center', gap: 18 },
+  logo: { fontFamily: 'Courier New', fontSize: 11, letterSpacing: 4, color: colors.gold2, marginBottom: 4 },
+  title: { fontSize: 32, fontWeight: '900', color: colors.fg, letterSpacing: -1 },
+  body: { fontSize: 14, color: colors.muted, lineHeight: 22 },
+  nodePreview: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 18, backgroundColor: colors.bg1 },
+  nodePreviewLabel: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 3, color: colors.muted, marginBottom: 10 },
+  nodePreviewRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.dim },
+  dotChecking: { backgroundColor: colors.gold },
+  nodePreviewStatus: { color: colors.dim, fontSize: 13 },
+  inputWrap: { gap: 6 },
+  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 16, color: colors.fg, fontSize: 18, backgroundColor: colors.bg1, letterSpacing: 4, fontFamily: 'Courier New', textAlign: 'center' },
+  inputError: { borderColor: 'rgba(255,80,80,0.5)' },
+  errorText: { fontSize: 11, color: '#FF8080', fontFamily: 'Courier New', textAlign: 'center' },
+  btn: { backgroundColor: colors.gold, borderRadius: 100, paddingVertical: 16, alignItems: 'center' },
+  btnOff: { opacity: 0.45 },
+  btnText: { color: '#0A0A0A', fontWeight: '800', fontSize: 15 },
+  link: { alignItems: 'center' },
+  linkText: { color: colors.muted, fontSize: 13 },
+  nodeCard: { borderWidth: 1, borderRadius: 16, padding: 28, alignItems: 'center', gap: 12 },
+  nodeOrb: { width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(74,222,128,0.15)', borderWidth: 2, borderColor: 'rgba(74,222,128,0.4)', alignItems: 'center', justifyContent: 'center' },
+  nodeOrbInner: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#4ADE80' },
+  nodeLabel: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 3, color: '#4ADE80' },
+  nodeIdText: { fontFamily: 'Courier New', fontSize: 12, color: colors.fg, letterSpacing: 2 },
+  successTitle: { fontSize: 24, fontWeight: '900', color: colors.fg, letterSpacing: -0.5, textAlign: 'center' },
+  successBody: { fontSize: 14, color: colors.muted, lineHeight: 22, textAlign: 'center' },
+})

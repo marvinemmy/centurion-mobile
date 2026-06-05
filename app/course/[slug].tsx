@@ -1,10 +1,8 @@
-import { useEffect, useState } from 'react'
-import {
-  View, Text, ScrollView, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert,
-} from 'react-native'
+import { useEffect, useState, useCallback } from 'react'
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Alert } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useLocalSearchParams, router } from 'expo-router'
+import * as Haptics from 'expo-haptics'
 import { supabase } from '../../lib/supabase'
 import { colors } from '../../lib/theme'
 
@@ -40,69 +38,147 @@ export default function CourseDetailScreen() {
   const [course, setCourse] = useState<Course | null>(null)
   const [progress, setProgress] = useState<Progress>({})
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set())
+  const [userId, setUserId] = useState<string | null>(null)
 
-  useEffect(() => {
-    async function load() {
-      const { data: courseData } = await supabase
-        .from('courses')
+  const load = useCallback(async () => {
+    const [courseRes, { data: { user } }] = await Promise.all([
+      supabase.from('courses')
         .select('id, slug, title, excerpt, category, course_sections(id, title, sort_order, lessons(id, title, sort_order, video_url, content, duration_min))')
-        .eq('slug', slug)
-        .single()
+        .eq('slug', slug).single(),
+      supabase.auth.getUser(),
+    ])
 
-      if (courseData) {
-        const sorted = { ...courseData } as Course
-        sorted.course_sections = (sorted.course_sections ?? []).sort((a, b) => a.sort_order - b.sort_order)
-        sorted.course_sections.forEach(sec => {
-          sec.lessons = (sec.lessons ?? []).sort((a, b) => a.sort_order - b.sort_order)
-        })
-        setCourse(sorted)
+    if (courseRes.data) {
+      const sorted = { ...courseRes.data } as Course
+      sorted.course_sections = (sorted.course_sections ?? []).sort((a, b) => a.sort_order - b.sort_order)
+      sorted.course_sections.forEach(sec => {
+        sec.lessons = (sec.lessons ?? []).sort((a, b) => a.sort_order - b.sort_order)
+      })
+      setCourse(sorted)
+      setExpandedSections(new Set(sorted.course_sections.length > 0 ? [sorted.course_sections[0].id] : []))
 
-        if (sorted.course_sections.length > 0) {
-          setExpandedSections(new Set([sorted.course_sections[0].id]))
-        }
-
-        const { data: { user } } = await supabase.auth.getUser()
-        if (user) {
-          const allLessonIds = sorted.course_sections.flatMap(s => s.lessons.map(l => l.id))
-          const { data: prog } = await supabase
-            .from('lesson_progress')
-            .select('lesson_id')
-            .eq('user_id', user.id)
-            .in('lesson_id', allLessonIds)
-          const progMap: Progress = {}
-          prog?.forEach(p => { progMap[p.lesson_id] = true })
-          setProgress(progMap)
+      if (user) {
+        setUserId(user.id)
+        const allIds = sorted.course_sections.flatMap(s => s.lessons.map(l => l.id))
+        if (allIds.length > 0) {
+          const map: Progress = {}
+          // Fetch in batches of 100 (Supabase .in() limit)
+          const BATCH = 100
+          for (let i = 0; i < allIds.length; i += BATCH) {
+            const batch = allIds.slice(i, i + BATCH)
+            const { data: prog } = await supabase
+              .from('lesson_progress')
+              .select('lesson_id')
+              .eq('user_id', user.id)
+              .in('lesson_id', batch)
+            prog?.forEach(p => { map[p.lesson_id] = true })
+          }
+          setProgress(map)
         }
       }
-      setLoading(false)
     }
-    load()
   }, [slug])
 
-  async function toggleLessonDone(lessonId: string) {
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return
-    if (progress[lessonId]) {
-      await supabase.from('lesson_progress').delete().eq('user_id', user.id).eq('lesson_id', lessonId)
-      setProgress(prev => { const n = { ...prev }; delete n[lessonId]; return n })
+  useEffect(() => { load().finally(() => setLoading(false)) }, [load])
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true)
+    await load()
+    setRefreshing(false)
+  }, [load])
+
+  async function toggleLesson(lessonId: string) {
+    if (!userId) return
+    Haptics.selectionAsync()
+    const done = !!progress[lessonId]
+    setProgress(prev => {
+      const n = { ...prev }
+      if (done) delete n[lessonId]
+      else n[lessonId] = true
+      return n
+    })
+    if (done) {
+      await supabase.from('lesson_progress').delete().eq('user_id', userId).eq('lesson_id', lessonId)
     } else {
-      await supabase.from('lesson_progress').upsert({ user_id: user.id, lesson_id: lessonId, completed_at: new Date().toISOString() })
-      setProgress(prev => ({ ...prev, [lessonId]: true }))
+      await supabase.from('lesson_progress').upsert({ user_id: userId, lesson_id: lessonId, completed_at: new Date().toISOString() })
     }
   }
 
   function toggleSection(id: string) {
+    Haptics.selectionAsync()
     setExpandedSections(prev => {
-      const next = new Set(prev)
-      next.has(id) ? next.delete(id) : next.add(id)
-      return next
+      const n = new Set(prev)
+      n.has(id) ? n.delete(id) : n.add(id)
+      return n
     })
+  }
+
+  function toggleExpandAll() {
+    if (!course) return
+    Haptics.selectionAsync()
+    const allIds = course.course_sections.map(s => s.id)
+    if (expandedSections.size === allIds.length) {
+      setExpandedSections(new Set())
+    } else {
+      setExpandedSections(new Set(allIds))
+    }
+  }
+
+  function handleResetProgress() {
+    if (!userId || !course) return
+    const totalDone = Object.keys(progress).length
+    if (totalDone === 0) return
+    Alert.alert(
+      'Réinitialiser la progression',
+      `Supprimer les ${totalDone} leçon${totalDone > 1 ? 's' : ''} complétée${totalDone > 1 ? 's' : ''} de ce cours ?`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Réinitialiser', style: 'destructive',
+          onPress: async () => {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)
+            const allIds = course.course_sections.flatMap(sec => sec.lessons.map(l => l.id))
+            setProgress({})
+            await supabase.from('lesson_progress')
+              .delete()
+              .eq('user_id', userId)
+              .in('lesson_id', allIds)
+          },
+        },
+      ]
+    )
+  }
+
+  function getNextLesson(): { lesson: Lesson; sectionId: string } | null {
+    if (!course) return null
+    for (const sec of course.course_sections) {
+      for (const lesson of sec.lessons) {
+        if (!progress[lesson.id]) return { lesson, sectionId: sec.id }
+      }
+    }
+    return null
+  }
+
+  function handleContinue() {
+    const next = getNextLesson()
+    if (!next) return
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
+    setExpandedSections(prev => new Set([...prev, next.sectionId]))
+    if (next.lesson.content || next.lesson.video_url) {
+      router.push({ pathname: '/lesson/[id]', params: { id: next.lesson.id } })
+    } else {
+      toggleLesson(next.lesson.id)
+    }
   }
 
   if (loading) {
     return (
       <SafeAreaView style={s.root} edges={['top']}>
+        <View style={s.topBar}>
+          <TouchableOpacity onPress={() => router.back()}><Text style={s.backText}>← Retour</Text></TouchableOpacity>
+        </View>
         <ActivityIndicator color={colors.gold2} style={{ marginTop: 60 }} />
       </SafeAreaView>
     )
@@ -111,138 +187,257 @@ export default function CourseDetailScreen() {
   if (!course) {
     return (
       <SafeAreaView style={s.root} edges={['top']}>
-        <Text style={{ color: colors.muted, textAlign: 'center', marginTop: 60 }}>Course not found.</Text>
+        <View style={s.topBar}>
+          <TouchableOpacity onPress={() => router.back()}><Text style={s.backText}>← Retour</Text></TouchableOpacity>
+        </View>
+        <Text style={s.notFound}>Cours introuvable.</Text>
       </SafeAreaView>
     )
   }
 
-  const totalLessons = course.course_sections.reduce((n, s) => n + s.lessons.length, 0)
+  const totalLessons = course.course_sections.reduce((n, sec) => n + sec.lessons.length, 0)
   const completedLessons = Object.keys(progress).length
   const progressPct = totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0
+  const totalMinutes = course.course_sections.reduce((n, sec) => n + sec.lessons.reduce((m, l) => m + (l.duration_min ?? 0), 0), 0)
+  const remainingMinutes = course.course_sections.reduce((n, sec) =>
+    n + sec.lessons.filter(l => !progress[l.id]).reduce((m, l) => m + (l.duration_min ?? 0), 0), 0)
+  const allExpanded = expandedSections.size === course.course_sections.length
+  const nextLesson = getNextLesson()
 
   return (
     <SafeAreaView style={s.root} edges={['top']}>
       <View style={s.topBar}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Text style={s.backText}>← Back</Text>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityLabel="Retour">
+          <Text style={s.backText}>← Retour</Text>
         </TouchableOpacity>
+        <View style={s.topBarRight}>
+          {completedLessons > 0 && (
+            <TouchableOpacity onPress={handleResetProgress} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+              <Text style={s.resetText}>↺ Reset</Text>
+            </TouchableOpacity>
+          )}
+          <Text style={s.topProgress} accessibilityLabel={`Progression ${progressPct}%`}>{progressPct}%</Text>
+        </View>
       </View>
 
-      <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={s.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.gold} />}
+      >
         {/* Hero */}
         <View style={s.hero}>
           <Text style={s.eyebrow}>{course.category.toUpperCase()}</Text>
           <Text style={s.title}>{course.title}</Text>
           {course.excerpt ? <Text style={s.excerpt}>{course.excerpt}</Text> : null}
 
-          {/* Progress */}
-          <View style={s.progressRow}>
+          {/* Progress bar */}
+          <View style={s.progressWrap}>
             <View style={s.progressTrack}>
               <View style={[s.progressFill, { width: `${progressPct}%` as any }]} />
             </View>
-            <Text style={s.progressLabel}>{progressPct}% complete</Text>
+            <Text style={s.progressLabel}>{progressPct}%</Text>
           </View>
 
+          {/* Stats row */}
           <View style={s.statsRow}>
-            <Text style={s.stat}>{totalLessons} lessons</Text>
-            <Text style={s.statDot}>·</Text>
-            <Text style={s.stat}>{completedLessons} done</Text>
-            <Text style={s.statDot}>·</Text>
-            <Text style={s.stat}>{course.course_sections.length} sections</Text>
+            <Stat label="LEÇONS" value={`${completedLessons}/${totalLessons}`} />
+            <View style={s.statDiv} />
+            <Stat label="SECTIONS" value={`${course.course_sections.length}`} />
+            {totalMinutes > 0 && (
+              <>
+                <View style={s.statDiv} />
+                <Stat label="RESTANT" value={remainingMinutes > 0 ? `${remainingMinutes} min` : '—'} />
+              </>
+            )}
           </View>
+
+          {/* Continue CTA */}
+          {progressPct < 100 && nextLesson ? (
+            <TouchableOpacity style={s.continueBtn} onPress={handleContinue} activeOpacity={0.8}>
+              <View style={s.continueDot} />
+              <View style={s.continueMid}>
+                <Text style={s.continueCta}>CONTINUER</Text>
+                <Text style={s.continueTitle} numberOfLines={1}>{nextLesson.lesson.title}</Text>
+              </View>
+              <Text style={s.continueArrow}>→</Text>
+            </TouchableOpacity>
+          ) : progressPct === 100 ? (
+            <View style={s.completeBanner}>
+              <Text style={s.completeIcon}>🏆</Text>
+              <Text style={s.completeTitle}>Cours terminé !</Text>
+              <Text style={s.completeSub}>Félicitations.</Text>
+            </View>
+          ) : null}
         </View>
 
-        {/* Sections & Lessons */}
+        {/* Section controls */}
+        {course.course_sections.length > 1 && (
+          <View style={s.sectionControls}>
+            <Text style={s.sectionControlsLabel}>{course.course_sections.length} sections</Text>
+            <TouchableOpacity onPress={toggleExpandAll}>
+              <Text style={s.expandAllBtn}>{allExpanded ? 'Tout fermer' : 'Tout ouvrir'}</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Sections */}
         {course.course_sections.map(section => {
           const isOpen = expandedSections.has(section.id)
           const sectionDone = section.lessons.filter(l => progress[l.id]).length
+          const allDone = sectionDone === section.lessons.length && section.lessons.length > 0
+          const sectionPct = section.lessons.length > 0 ? Math.round((sectionDone / section.lessons.length) * 100) : 0
+
           return (
             <View key={section.id} style={s.section}>
-              <TouchableOpacity style={s.sectionHeader} onPress={() => toggleSection(section.id)}>
+              <TouchableOpacity style={s.sectionHeader} onPress={() => toggleSection(section.id)} activeOpacity={0.8}>
                 <View style={s.sectionLeft}>
-                  <Text style={s.sectionTitle}>{section.title}</Text>
-                  <Text style={s.sectionMeta}>{sectionDone}/{section.lessons.length} done</Text>
+                  <View style={s.sectionTitleRow}>
+                    {allDone && <Text style={s.sectionDoneIcon}>✓ </Text>}
+                    <Text style={[s.sectionTitle, allDone && s.sectionTitleDone]}>{section.title}</Text>
+                  </View>
+                  <View style={s.sectionMetaRow}>
+                    <Text style={s.sectionMeta}>{sectionDone}/{section.lessons.length} leçons</Text>
+                    {section.lessons.reduce((m, l) => m + (l.duration_min ?? 0), 0) > 0 && (
+                      <Text style={s.sectionMeta}>· {section.lessons.reduce((m, l) => m + (l.duration_min ?? 0), 0)} min</Text>
+                    )}
+                    {sectionPct > 0 && sectionPct < 100 && (
+                      <Text style={[s.sectionMeta, { color: colors.gold2 }]}>· {sectionPct}%</Text>
+                    )}
+                  </View>
                 </View>
                 <Text style={s.sectionChevron}>{isOpen ? '▲' : '▼'}</Text>
               </TouchableOpacity>
 
-              {isOpen && section.lessons.map(lesson => {
+              {isOpen && section.lessons.map((lesson, idx) => {
                 const done = !!progress[lesson.id]
+                const isNext = !done && nextLesson?.lesson.id === lesson.id
                 return (
                   <TouchableOpacity
                     key={lesson.id}
-                    style={s.lesson}
-                    onPress={() => toggleLessonDone(lesson.id)}
+                    style={[
+                      s.lesson,
+                      idx === section.lessons.length - 1 && s.lessonLast,
+                      isNext && s.lessonNext,
+                    ]}
+                    onPress={() => lesson.content || lesson.video_url
+                      ? router.push({ pathname: '/lesson/[id]', params: { id: lesson.id } })
+                      : toggleLesson(lesson.id)
+                    }
+                    activeOpacity={0.7}
                   >
-                    <View style={[s.lessonCheck, done && s.lessonCheckDone]}>
+                    <TouchableOpacity
+                      style={[s.lessonCheck, done && s.lessonCheckDone]}
+                      onPress={() => toggleLesson(lesson.id)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
                       {done && <Text style={s.checkMark}>✓</Text>}
-                    </View>
+                    </TouchableOpacity>
                     <View style={s.lessonBody}>
-                      <Text style={[s.lessonTitle, done && s.lessonTitleDone]}>
-                        {lesson.title}
-                      </Text>
-                      {lesson.duration_min ? (
-                        <Text style={s.lessonMeta}>{lesson.duration_min} min</Text>
-                      ) : null}
+                      <Text style={[s.lessonTitle, done && s.lessonTitleDone]}>{lesson.title}</Text>
+                      <View style={s.lessonMetaRow}>
+                        {lesson.duration_min ? <Text style={s.lessonMeta}>{lesson.duration_min} min</Text> : null}
+                        {lesson.video_url ? <Text style={s.videoTag}>▶ Vidéo</Text> : null}
+                        {lesson.content ? <Text style={s.contentTag}>📄 Texte</Text> : null}
+                        {isNext ? <Text style={s.nextTag}>SUIVANTE</Text> : null}
+                      </View>
                     </View>
-                    {lesson.video_url ? (
-                      <Text style={s.watchText}>▶</Text>
-                    ) : null}
+                    {(lesson.content || lesson.video_url) && <Text style={s.lessonArrow}>→</Text>}
                   </TouchableOpacity>
                 )
               })}
             </View>
           )
         })}
+
+        <View style={{ height: 80 }} />
       </ScrollView>
     </SafeAreaView>
   )
 }
 
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={ss.stat}>
+      <Text style={ss.statLabel}>{label}</Text>
+      <Text style={ss.statValue}>{value}</Text>
+    </View>
+  )
+}
+const ss = StyleSheet.create({
+  stat: { alignItems: 'center', gap: 2 },
+  statLabel: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 2, color: colors.muted },
+  statValue: { fontSize: 14, fontWeight: '800', color: colors.fg },
+})
+
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  topBar: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 4 },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: colors.border },
   backText: { color: colors.gold2, fontSize: 14 },
-  scroll: { paddingBottom: 60 },
+  topBarRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  resetText: { fontFamily: 'Courier New', fontSize: 10, color: colors.dim, letterSpacing: 0.5 },
+  topProgress: { fontFamily: 'Courier New', fontSize: 12, color: colors.gold2 },
+  scroll: { paddingBottom: 80 },
+  notFound: { color: colors.muted, textAlign: 'center', marginTop: 60, fontSize: 14 },
 
-  hero: { padding: 24, borderBottomWidth: 1, borderBottomColor: colors.border, gap: 12 },
+  hero: { padding: 24, borderBottomWidth: 1, borderBottomColor: colors.border, gap: 16 },
   eyebrow: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 3, color: colors.muted },
   title: { fontSize: 28, fontWeight: '900', color: colors.fg, letterSpacing: -0.8, lineHeight: 32 },
   excerpt: { fontSize: 14, color: colors.muted, lineHeight: 20 },
-  progressRow: { gap: 8 },
-  progressTrack: { height: 3, backgroundColor: colors.border, borderRadius: 2, overflow: 'hidden' },
+
+  progressWrap: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  progressTrack: { flex: 1, height: 4, backgroundColor: colors.border, borderRadius: 2, overflow: 'hidden' },
   progressFill: { height: '100%', backgroundColor: colors.gold, borderRadius: 2 },
-  progressLabel: { fontSize: 12, color: colors.gold2, fontFamily: 'Courier New' },
-  statsRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  stat: { fontSize: 12, color: colors.muted },
-  statDot: { color: colors.border, fontSize: 12 },
+  progressLabel: { fontFamily: 'Courier New', fontSize: 10, color: colors.gold2, minWidth: 30, textAlign: 'right' },
+
+  statsRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  statDiv: { width: 1, height: 24, backgroundColor: colors.border },
+
+  continueBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    backgroundColor: 'rgba(196,150,58,0.08)',
+    borderWidth: 1, borderColor: 'rgba(196,150,58,0.25)',
+    borderRadius: 12, padding: 14,
+  },
+  continueDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.gold, flexShrink: 0 },
+  continueMid: { flex: 1 },
+  continueCta: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 2, color: colors.gold2, marginBottom: 3 },
+  continueTitle: { fontSize: 14, fontWeight: '700', color: colors.fg, letterSpacing: -0.2 },
+  continueArrow: { fontSize: 16, color: colors.gold2 },
+
+  completeBanner: { padding: 20, borderRadius: 12, backgroundColor: 'rgba(196,150,58,0.08)', borderWidth: 1, borderColor: 'rgba(196,150,58,0.2)', alignItems: 'center', gap: 6 },
+  completeIcon: { fontSize: 32 },
+  completeTitle: { fontSize: 18, fontWeight: '900', color: colors.gold2, letterSpacing: -0.4 },
+  completeSub: { fontSize: 13, color: colors.muted },
+
+  sectionControls: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
+  sectionControlsLabel: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 2, color: colors.muted },
+  expandAllBtn: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 1, color: colors.gold2 },
 
   section: { borderBottomWidth: 1, borderBottomColor: colors.border },
-  sectionHeader: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 24, paddingVertical: 18, backgroundColor: colors.bg1,
-  },
-  sectionLeft: { flex: 1, gap: 2 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingVertical: 18, backgroundColor: colors.bg1 },
+  sectionLeft: { flex: 1, gap: 4 },
+  sectionTitleRow: { flexDirection: 'row', alignItems: 'center' },
   sectionTitle: { fontSize: 15, fontWeight: '800', color: colors.fg, letterSpacing: -0.2 },
+  sectionTitleDone: { color: colors.muted },
+  sectionDoneIcon: { fontSize: 13, color: colors.gold2 },
+  sectionMetaRow: { flexDirection: 'row', gap: 6, alignItems: 'center' },
   sectionMeta: { fontSize: 11, color: colors.dim, fontFamily: 'Courier New' },
-  sectionChevron: { fontSize: 10, color: colors.dim },
+  sectionChevron: { fontSize: 10, color: colors.dim, marginLeft: 12 },
 
-  lesson: {
-    flexDirection: 'row', alignItems: 'center', gap: 14,
-    paddingHorizontal: 24, paddingVertical: 14,
-    borderTopWidth: 1, borderTopColor: colors.border,
-    backgroundColor: colors.bg,
-  },
-  lessonCheck: {
-    width: 22, height: 22, borderRadius: 11,
-    borderWidth: 1.5, borderColor: colors.border,
-    alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-  },
+  lesson: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 24, paddingVertical: 14, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.bg },
+  lessonLast: {},
+  lessonNext: { backgroundColor: 'rgba(196,150,58,0.03)' },
+  lessonCheck: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   lessonCheckDone: { backgroundColor: colors.gold, borderColor: colors.gold },
   checkMark: { fontSize: 11, color: '#0A0A0A', fontWeight: '900' },
-  lessonBody: { flex: 1 },
+  lessonBody: { flex: 1, gap: 4 },
   lessonTitle: { fontSize: 14, fontWeight: '600', color: colors.fg },
   lessonTitleDone: { color: colors.dim, textDecorationLine: 'line-through' },
-  lessonMeta: { fontSize: 11, color: colors.dim, marginTop: 2 },
-  watchText: { color: colors.gold2, fontSize: 14 },
+  lessonMetaRow: { flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
+  lessonMeta: { fontSize: 11, color: colors.dim },
+  videoTag: { fontFamily: 'Courier New', fontSize: 9, color: '#60A5FA', letterSpacing: 0.5 },
+  contentTag: { fontFamily: 'Courier New', fontSize: 9, color: colors.muted, letterSpacing: 0.5 },
+  nextTag: { fontFamily: 'Courier New', fontSize: 8, color: colors.gold, letterSpacing: 1.5, backgroundColor: 'rgba(196,150,58,0.12)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
+  lessonArrow: { fontSize: 12, color: colors.dim },
 })

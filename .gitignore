@@ -37,6 +37,14 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
-# generated native folders
+# iOS (generated)
 /ios
-/android
+
+# Android — build outputs only (source committed for GitHub Actions)
+/android/.cxx
+/android/app/build
+/android/build
+/android/.gradle
+
+# Production keystore — ne pas committer
+marcus-vance.keystore
