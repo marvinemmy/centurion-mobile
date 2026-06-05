@@ -107,23 +107,19 @@ jobs:
         run: |
           chmod +x android/gradlew
           cd android
-          ./gradlew assembleRelease \
+          ./gradlew assembleDebug \
             -PreactNativeArchitectures=arm64-v8a \
-            -Pandroid.injected.signing.store.file=${{ github.workspace }}/android/app/marcus-release.keystore \
-            -Pandroid.injected.signing.store.password=MarcusVance2024 \
-            -Pandroid.injected.signing.key.alias=marcus-release \
-            -Pandroid.injected.signing.key.password=MarcusVance2024 \
             --max-workers 2 \
             --no-daemon
 
       - name: Rename APK
-        run: mv android/app/build/outputs/apk/release/app-release.apk android/app/build/outputs/apk/release/marcus-vance.apk
+        run: mv android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/marcus-vance.apk
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: marcus-vance-build-${{ github.run_number }}
-          path: android/app/build/outputs/apk/release/marcus-vance.apk
+          path: android/app/build/outputs/apk/debug/marcus-vance.apk
           retention-days: 30
 
       - name: GitHub Release
@@ -134,7 +130,7 @@ jobs:
           body: |
             ## Marcus Android APK — Build ${{ github.run_number }}
             Télécharge `marcus-vance.apk` et installe sur Android.
-          files: android/app/build/outputs/apk/release/marcus-vance.apk
+          files: android/app/build/outputs/apk/debug/marcus-vance.apk
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
