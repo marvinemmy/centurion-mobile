@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       build_apk:
-        description: 'Build new APK'
+        description: 'Build new APK (needed only for native changes)'
         type: boolean
         default: false
 
@@ -14,7 +14,7 @@ permissions:
   contents: write
 
 jobs:
-  # ── OTA UPDATE — chaque push ─────────────────────────────────────────────
+  # ── OTA — chaque push (JS only, ~2 min) ─────────────────────────────────
   ota-update:
     name: Publish OTA Update
     runs-on: ubuntu-latest
@@ -37,7 +37,7 @@ jobs:
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
           EXPO_PUBLIC_APP_URL: https://marcusvance.com
 
-  # ── APK BUILD — manuel uniquement ───────────────────────────────────────
+  # ── APK BUILD — manuel, seulement pour changements natifs (~8 min avec cache) ─
   build-apk:
     name: Build Android APK
     runs-on: ubuntu-latest
@@ -56,21 +56,49 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install NDK
-        run: |
-          echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;27.1.12297006"
+      # Cache node_modules — évite npm ci sur chaque build
+      - name: Cache node_modules
+        uses: actions/cache@v4
+        id: node-cache
+        with:
+          path: node_modules
+          key: node-${{ hashFiles('package-lock.json') }}
 
       - name: Install dependencies
+        if: steps.node-cache.outputs.cache-hit != 'true'
         run: npm ci --legacy-peer-deps
 
+      # Cache NDK — le plus long à télécharger (~800MB, quasi jamais modifié)
+      - name: Cache NDK
+        id: ndk-cache
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/27.1.12297006
+          key: ndk-27.1.12297006-v1
+
+      - name: Install NDK
+        if: steps.ndk-cache.outputs.cache-hit != 'true'
+        run: echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;27.1.12297006"
+
+      # Cache Gradle wrapper + caches + build cache
       - name: Cache Gradle
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-
+            ~/.gradle/build-cache
+          key: gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'package-lock.json') }}
+          restore-keys: |
+            gradle-
+
+      # Cache .cxx (CMake/Ninja output — la compilation C++ la plus longue)
+      - name: Cache CMake build
+        uses: actions/cache@v4
+        with:
+          path: android/.cxx
+          key: cmake-arm64-${{ hashFiles('android/app/build.gradle', 'package-lock.json') }}
+          restore-keys: cmake-arm64-
 
       - name: Build APK
         env:
@@ -83,7 +111,8 @@ jobs:
           ./gradlew assembleRelease \
             -PreactNativeArchitectures=arm64-v8a \
             --max-workers 2 \
-            --no-daemon
+            --no-daemon \
+            --build-cache
 
       - name: Rename APK
         run: mv android/app/build/outputs/apk/release/app-release.apk android/app/build/outputs/apk/release/marcus-vance.apk
@@ -95,18 +124,17 @@ jobs:
           path: android/app/build/outputs/apk/release/marcus-vance.apk
           retention-days: 30
 
-      - name: Create GitHub Release
+      - name: GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: "Marcus — Android APK #${{ github.run_number }}"
+          name: "Marcus Android APK #${{ github.run_number }}"
           body: |
             ## Marcus Android APK
 
-            **Installer sur Android :**
+            **Installer :**
             1. Télécharge `marcus-vance.apk`
-            2. Ouvre le fichier → Installer (activer "Sources inconnues" si demandé)
-
+            2. Ouvre le fichier → Installer
             > Les prochaines mises à jour arrivent automatiquement via OTA.
           files: android/app/build/outputs/apk/release/marcus-vance.apk
           make_latest: true

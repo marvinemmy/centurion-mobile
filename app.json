@@ -32,15 +32,22 @@
       "expo-secure-store",
       [
         "expo-notifications",
-        { "icon": "./assets/icon.png", "color": "#C4963A" }
+        {
+          "icon": "./assets/icon.png",
+          "color": "#C4963A"
+        }
       ],
       [
         "expo-image-picker",
-        { "photosPermission": "Accès à vos photos pour choisir une photo de profil." }
+        {
+          "photosPermission": "Accès à vos photos pour choisir une photo de profil."
+        }
       ],
       [
         "expo-updates",
-        { "launchWaitMs": 2000 }
+        {
+          "launchWaitMs": 2000
+        }
       ],
       [
         "expo-build-properties",
@@ -49,7 +56,8 @@
             "minSdkVersion": 24
           }
         }
-      ]
+      ],
+      "expo-audio"
     ],
     "updates": {
       "url": "https://u.expo.dev/b0db1ba4-a2d8-4b30-b8bb-9a5c27425ad3",
