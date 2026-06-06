@@ -11,7 +11,7 @@ import { colors } from '../lib/theme'
 import { trackAppOpen, trackLocation, registerPushToken, updateLastSeen, updateStreak } from '../lib/analytics'
 import ErrorBoundary from '../components/ErrorBoundary'
 
-type AuthState = 'loading' | 'onboarding' | 'unauthed' | 'no_license' | 'authed'
+type AuthState = 'loading' | 'onboarding' | 'unauthed' | 'no_license' | 'incomplete_profile' | 'authed'
 
 const ONBOARDING_KEY = 'mv_onboarding_done'
 
@@ -66,15 +66,16 @@ export default function RootLayout() {
     try {
       const { data, error } = await supabase
         .from('profiles')
-        .select('license_key')
+        .select('license_key, first_name, last_name')
         .eq('id', userId)
         .single()
       if (error?.code === 'PGRST116') setState('no_license')
-      else if (error) setState('authed') // network issue — let them in
-      else if (data?.license_key) setState('authed')
-      else setState('no_license')
+      else if (error) setState('authed')
+      else if (!data?.license_key) setState('no_license')
+      else if (!data?.first_name?.trim() || !data?.last_name?.trim()) setState('incomplete_profile')
+      else setState('authed')
     } catch {
-      setState('authed') // offline — let them in
+      setState('authed')
     }
   }
 
@@ -103,6 +104,7 @@ export default function RootLayout() {
             {state === 'onboarding' && <Stack.Screen name="(auth)/onboarding" />}
             {state === 'unauthed' && <Stack.Screen name="(auth)" />}
             {state === 'no_license' && <Stack.Screen name="(auth)/license-key" />}
+            {state === 'incomplete_profile' && <Stack.Screen name="(auth)/complete-profile" />}
             {state === 'authed' && <Stack.Screen name="(tabs)" />}
             <Stack.Screen name="(auth)/onboarding" />
             <Stack.Screen name="podcast/[id]" options={{ presentation: 'modal' }} />

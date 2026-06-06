@@ -1,0 +1,190 @@
+import { useState } from 'react'
+import {
+  View, Text, TextInput, TouchableOpacity, StyleSheet,
+  ScrollView, Alert, KeyboardAvoidingView, Platform, ActivityIndicator,
+} from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
+import * as Haptics from 'expo-haptics'
+import { supabase } from '../../lib/supabase'
+import { colors } from '../../lib/theme'
+
+const COUNTRIES = ['France', 'Belgique', 'Suisse', 'Canada', 'Maroc', 'Sénégal', 'Côte d\'Ivoire', 'Autre']
+
+export default function CompleteProfileScreen() {
+  const [firstName, setFirstName] = useState('')
+  const [lastName, setLastName] = useState('')
+  const [phone, setPhone] = useState('')
+  const [country, setCountry] = useState('')
+  const [address, setAddress] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [errors, setErrors] = useState<Record<string, string>>({})
+
+  function validate() {
+    const e: Record<string, string> = {}
+    if (!firstName.trim()) e.firstName = 'Prénom requis'
+    if (!lastName.trim()) e.lastName = 'Nom requis'
+    if (!phone.trim()) e.phone = 'Téléphone requis'
+    if (!country.trim()) e.country = 'Pays requis'
+    setErrors(e)
+    return Object.keys(e).length === 0
+  }
+
+  async function handleSave() {
+    if (!validate()) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
+      return
+    }
+    setSaving(true)
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) { setSaving(false); return }
+
+    const { error } = await supabase.from('profiles').upsert({
+      id: user.id,
+      first_name: firstName.trim(),
+      last_name: lastName.trim(),
+      phone: phone.trim(),
+      country: country.trim(),
+      address: address.trim() || null,
+    })
+    setSaving(false)
+    if (error) {
+      Alert.alert('Erreur', error.message)
+    } else {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
+      // Recharge la session pour déclencher resolveAuthState
+      await supabase.auth.refreshSession()
+    }
+  }
+
+  return (
+    <SafeAreaView style={s.root} edges={['top', 'bottom']}>
+      <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
+          <View style={s.header}>
+            <Text style={s.eyebrow}>BIENVENUE</Text>
+            <Text style={s.title}>Complétez{'\n'}votre profil</Text>
+            <Text style={s.sub}>Ces informations sont nécessaires pour accéder à la plateforme.</Text>
+          </View>
+
+          <View style={s.form}>
+            <Field
+              label="Prénom *"
+              value={firstName}
+              onChangeText={v => { setFirstName(v); setErrors(e => ({ ...e, firstName: '' })) }}
+              error={errors.firstName}
+              placeholder="Marcus"
+              autoCapitalize="words"
+            />
+            <Field
+              label="Nom *"
+              value={lastName}
+              onChangeText={v => { setLastName(v); setErrors(e => ({ ...e, lastName: '' })) }}
+              error={errors.lastName}
+              placeholder="Vance"
+              autoCapitalize="words"
+            />
+            <Field
+              label="Téléphone *"
+              value={phone}
+              onChangeText={v => { setPhone(v); setErrors(e => ({ ...e, phone: '' })) }}
+              error={errors.phone}
+              placeholder="+33 6 12 34 56 78"
+              keyboardType="phone-pad"
+              autoCapitalize="none"
+            />
+
+            <Text style={s.label}>Pays * {errors.country ? <Text style={s.errorInline}>{errors.country}</Text> : null}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.countryScroll}>
+              {COUNTRIES.map(c => (
+                <TouchableOpacity
+                  key={c}
+                  style={[s.countryChip, country === c && s.countryChipActive]}
+                  onPress={() => { setCountry(c); setErrors(e => ({ ...e, country: '' })) }}
+                >
+                  <Text style={[s.countryChipText, country === c && s.countryChipTextActive]}>{c}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+
+            <Field
+              label="Adresse (optionnel)"
+              value={address}
+              onChangeText={setAddress}
+              placeholder="12 rue de la Paix, Paris"
+              autoCapitalize="sentences"
+            />
+          </View>
+
+          <TouchableOpacity style={[s.btn, saving && s.btnDisabled]} onPress={handleSave} disabled={saving} activeOpacity={0.8}>
+            {saving
+              ? <ActivityIndicator color="#0A0A0A" size="small" />
+              : <Text style={s.btnText}>Accéder à la plateforme →</Text>
+            }
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={async () => { await supabase.auth.signOut() }} style={s.signOutLink}>
+            <Text style={s.signOutText}>Se déconnecter</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  )
+}
+
+function Field({
+  label, value, onChangeText, error, placeholder, keyboardType, autoCapitalize,
+}: {
+  label: string; value: string; onChangeText: (v: string) => void
+  error?: string; placeholder?: string; keyboardType?: any; autoCapitalize?: any
+}) {
+  return (
+    <View style={s.fieldWrap}>
+      <Text style={s.label}>{label}{error ? <Text style={s.errorInline}> — {error}</Text> : null}</Text>
+      <TextInput
+        style={[s.input, error ? s.inputError : null]}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={colors.dim}
+        keyboardType={keyboardType}
+        autoCapitalize={autoCapitalize ?? 'sentences'}
+      />
+    </View>
+  )
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.bg },
+  flex: { flex: 1 },
+  scroll: { paddingHorizontal: 28, paddingBottom: 60 },
+  header: { paddingTop: 48, paddingBottom: 36 },
+  eyebrow: { fontFamily: 'Courier New', fontSize: 10, letterSpacing: 4, color: colors.gold2, marginBottom: 14 },
+  title: { fontSize: 36, fontWeight: '900', color: colors.fg, letterSpacing: -1.5, lineHeight: 40, marginBottom: 14 },
+  sub: { fontSize: 14, color: colors.muted, lineHeight: 20 },
+  form: { gap: 20, marginBottom: 32 },
+  fieldWrap: { gap: 8 },
+  label: { fontFamily: 'Courier New', fontSize: 10, letterSpacing: 1, color: colors.muted },
+  errorInline: { color: colors.error },
+  input: {
+    backgroundColor: colors.bg1, borderWidth: 1, borderColor: colors.border,
+    borderRadius: 10, paddingHorizontal: 16, paddingVertical: 14,
+    color: colors.fg, fontSize: 15,
+  },
+  inputError: { borderColor: 'rgba(255,80,80,0.5)' },
+  countryScroll: { marginTop: 4 },
+  countryChip: {
+    paddingHorizontal: 16, paddingVertical: 10, borderRadius: 100,
+    borderWidth: 1, borderColor: colors.border, marginRight: 8,
+  },
+  countryChipActive: { borderColor: colors.gold, backgroundColor: 'rgba(196,150,58,0.1)' },
+  countryChipText: { fontFamily: 'Courier New', fontSize: 10, letterSpacing: 1, color: colors.muted },
+  countryChipTextActive: { color: colors.gold2 },
+  btn: {
+    backgroundColor: colors.gold, borderRadius: 12,
+    paddingVertical: 18, alignItems: 'center', marginBottom: 16,
+  },
+  btnDisabled: { opacity: 0.5 },
+  btnText: { color: '#0A0A0A', fontSize: 16, fontWeight: '900', letterSpacing: -0.3 },
+  signOutLink: { alignItems: 'center', paddingVertical: 8 },
+  signOutText: { color: colors.dim, fontSize: 13 },
+})
