@@ -35,6 +35,16 @@ const CAT_CHIP_COLORS: Record<string, { border: string; bg: string; text: string
   Mindset:   { border: 'rgba(236,72,153,0.4)', bg: 'rgba(236,72,153,0.08)', text: '#F472B6' },
 }
 
+const CAT_COLORS: Record<string, string> = {
+  marketing: '#60A5FA', funnels: '#A78BFA', business: '#34D399',
+  content: '#FCD34D', mindset: '#F472B6',
+}
+const CAT_BG: Record<string, string> = {
+  marketing: 'rgba(59,130,246,0.15)', funnels: 'rgba(139,92,246,0.15)',
+  business: 'rgba(16,185,129,0.15)', content: 'rgba(245,158,11,0.15)',
+  mindset: 'rgba(236,72,153,0.15)',
+}
+
 type SortMode = 'title' | 'series'
 
 export default function PodcastsScreen() {
@@ -113,39 +123,54 @@ export default function PodcastsScreen() {
   const renderItem = useCallback(({ item }: { item: Episode }) => {
     const locked = (item.min_contribution ?? 0) > contribution
     const dl = downloadedIds.has(item.id)
+    const catKey = item.category?.toLowerCase() ?? ''
+    const catColor = CAT_COLORS[catKey] ?? colors.gold2
+    const catBg = CAT_BG[catKey] ?? 'rgba(196,150,58,0.15)'
+    const initials = (item.series_title ?? 'MV').split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase()
+    const fav = isFavorite(item.id)
+
     return (
       <TouchableOpacity
         style={[s.item, locked && s.itemLocked]}
         onPress={() => locked ? null : router.push({ pathname: '/podcast/[id]', params: { id: item.id } })}
-        activeOpacity={locked ? 1 : 0.7}
-      onPressIn={() => !locked && Haptics.selectionAsync()}
+        activeOpacity={locked ? 1 : 0.8}
+        onPressIn={() => !locked && Haptics.selectionAsync()}
       >
-        <View style={[s.playCircle, locked && s.playCircleLocked]}>
-          <Text style={s.playIcon}>{locked ? '🔒' : '▶'}</Text>
+        {/* Artwork */}
+        <View style={[s.artwork, { backgroundColor: catBg }]}>
+          {locked
+            ? <Text style={s.lockIcon}>🔒</Text>
+            : <>
+                <Text style={[s.artworkText, { color: catColor }]}>{initials}</Text>
+                <View style={[s.artworkPlay, { backgroundColor: catColor }]}>
+                  <Text style={s.artworkPlayIcon}>▶</Text>
+                </View>
+              </>
+          }
         </View>
+
+        {/* Info */}
         <View style={s.itemBody}>
-          <View style={s.seriesRow}>
-            <Text style={s.series}>{item.series_title?.toUpperCase()}</Text>
-            {locked && (
-              <View style={s.lockPill}>
-                <Text style={s.lockPillText}>🔒 {item.min_contribution}%</Text>
-              </View>
-            )}
-          </View>
-          <Text style={[s.itemTitle, locked && s.dimText]}>{item.episode_title}</Text>
+          <Text style={[s.series, { color: locked ? colors.dim : catColor }]} numberOfLines={1}>
+            {item.series_title?.toUpperCase()}
+            {locked ? ` · ${item.min_contribution}%` : ''}
+          </Text>
+          <Text style={[s.itemTitle, locked && s.dimText]} numberOfLines={2}>{item.episode_title}</Text>
           <View style={s.metaRow}>
-            {item.duration_sec ? <Text style={s.meta}>Ep. {item.episode_number} · {fmt(item.duration_sec)}</Text> : null}
-            {dl && !locked ? <Text style={s.dlBadge}>↓ Offline</Text> : null}
+            {item.duration_sec ? <Text style={s.meta}>Ép. {item.episode_number} · {fmt(item.duration_sec)}</Text> : null}
+            {dl && !locked && <View style={s.dlChip}><Text style={s.dlChipText}>↓ Offline</Text></View>}
           </View>
         </View>
-        <View style={s.itemRight}>
-          {!locked && (
-            <TouchableOpacity onPress={() => { Haptics.selectionAsync(); toggleFav(item.id) }} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Text style={[s.favIcon, isFavorite(item.id) && s.favIconActive]}>{isFavorite(item.id) ? '♥' : '♡'}</Text>
-            </TouchableOpacity>
-          )}
-          {!locked && <Text style={s.arrow}>→</Text>}
-        </View>
+
+        {/* Actions */}
+        {!locked && (
+          <TouchableOpacity
+            onPress={() => { Haptics.selectionAsync(); toggleFav(item.id) }}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Text style={[s.favIcon, fav && s.favIconActive]}>{fav ? '♥' : '♡'}</Text>
+          </TouchableOpacity>
+        )}
       </TouchableOpacity>
     )
   }, [contribution, downloadedIds, isFavorite, toggleFav])
@@ -291,24 +316,32 @@ const s = StyleSheet.create({
   resultCount: { fontFamily: 'Courier New', fontSize: 10, color: colors.muted, marginLeft: 6 },
   list: { paddingHorizontal: 24 },
   emptyContainer: { flex: 1 },
-  sep: { height: 1, backgroundColor: colors.border },
-  item: { paddingVertical: 18, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 24 },
+  sep: { height: 1, backgroundColor: colors.border, marginLeft: 94 },
+  item: { paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20 },
   itemLocked: { opacity: 0.5 },
-  playCircle: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.bg2, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  playCircleLocked: { backgroundColor: colors.bg1, borderColor: 'rgba(255,255,255,0.04)' },
-  playIcon: { color: colors.gold2, fontSize: 12 },
-  itemBody: { flex: 1 },
-  seriesRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
-  series: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 2, color: colors.gold2 },
+  artwork: {
+    width: 62, height: 62, borderRadius: 14, flexShrink: 0,
+    alignItems: 'center', justifyContent: 'center', position: 'relative',
+  },
+  artworkText: { fontSize: 20, fontWeight: '900', letterSpacing: -0.5 },
+  artworkPlay: {
+    position: 'absolute', bottom: -4, right: -4,
+    width: 22, height: 22, borderRadius: 11,
+    alignItems: 'center', justifyContent: 'center',
+    borderWidth: 2.5, borderColor: colors.bg,
+  },
+  artworkPlayIcon: { fontSize: 8, color: '#fff', fontWeight: '900' },
+  lockIcon: { fontSize: 20 },
+  itemBody: { flex: 1, gap: 3 },
+  series: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 2 },
   lockPill: { backgroundColor: 'rgba(196,150,58,0.12)', borderWidth: 1, borderColor: 'rgba(196,150,58,0.25)', borderRadius: 100, paddingHorizontal: 7, paddingVertical: 2 },
   lockPillText: { fontFamily: 'Courier New', fontSize: 8, color: colors.gold2, letterSpacing: 0.5 },
-  itemTitle: { fontSize: 15, fontWeight: '700', color: colors.fg, letterSpacing: -0.2, marginBottom: 4 },
+  itemTitle: { fontSize: 14, fontWeight: '700', color: colors.fg, letterSpacing: -0.2, lineHeight: 19 },
   dimText: { color: colors.dim },
-  metaRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  meta: { fontSize: 12, color: colors.dim },
-  dlBadge: { fontFamily: 'Courier New', fontSize: 9, color: '#4ADE80', letterSpacing: 1 },
-  itemRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  favIcon: { fontSize: 18, color: colors.dim },
+  metaRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  meta: { fontSize: 11, color: colors.dim },
+  dlChip: { backgroundColor: 'rgba(74,222,128,0.12)', borderRadius: 100, paddingHorizontal: 7, paddingVertical: 2 },
+  dlChipText: { fontFamily: 'Courier New', fontSize: 8, color: '#4ADE80', letterSpacing: 1 },
+  favIcon: { fontSize: 20, color: colors.dim },
   favIconActive: { color: '#FF6B8A' },
-  arrow: { color: colors.dim, fontSize: 14 },
 })

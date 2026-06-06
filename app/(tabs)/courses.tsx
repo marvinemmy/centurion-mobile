@@ -111,35 +111,46 @@ export default function CoursesScreen() {
     const locked = (item.min_contribution ?? 0) > contribScore
     const fav = isFavorite(item.id)
     const accent = CAT_COLORS[item.category?.toLowerCase()] ?? colors.gold2
+    const catChip = CAT_CHIP_COLORS[item.category ?? ''] ?? CAT_CHIP_COLORS.Tous
     return (
       <TouchableOpacity
-        style={[s.item, locked && s.itemLocked]}
+        style={[s.card, locked && s.cardLocked]}
         onPress={() => {
           if (!locked) {
-            Haptics.selectionAsync()
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
             router.push({ pathname: '/course/[slug]', params: { slug: item.slug } })
           }
         }}
-        activeOpacity={locked ? 1 : 0.7}
+        activeOpacity={locked ? 1 : 0.85}
       >
-        <View style={[s.dot, { backgroundColor: locked ? colors.dim : accent }]} />
-        <View style={s.itemBody}>
-          <View style={s.catRow}>
-            <Text style={s.cat}>{item.category?.toUpperCase()}</Text>
-            {locked && (
-              <View style={s.lockPill}>
-                <Text style={s.lockPillText}>🔒 {item.min_contribution}%</Text>
-              </View>
-            )}
+        {/* Header coloré */}
+        <View style={[s.cardTop, { borderLeftColor: accent, borderLeftWidth: 3 }]}>
+          <View style={[s.catBadge, { backgroundColor: catChip.bg, borderColor: catChip.border }]}>
+            <Text style={[s.catBadgeText, { color: catChip.text }]}>{item.category?.toUpperCase()}</Text>
           </View>
-          <Text style={[s.itemTitle, locked && s.lockedText]}>{item.title}</Text>
-          {!locked && item.excerpt ? <Text style={s.excerpt} numberOfLines={2}>{item.excerpt}</Text> : null}
+          {locked
+            ? <View style={s.lockPill}><Text style={s.lockPillText}>🔒 {item.min_contribution}%</Text></View>
+            : <TouchableOpacity onPress={() => { Haptics.selectionAsync(); toggleFav(item.id) }} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Text style={[s.favIcon, fav && s.favIconActive]}>{fav ? '♥' : '♡'}</Text>
+              </TouchableOpacity>
+          }
         </View>
-        {!locked && (
-          <TouchableOpacity onPress={() => { Haptics.selectionAsync(); toggleFav(item.id) }} style={s.favBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <Text style={[s.favIcon, fav && s.favIconActive]}>{fav ? '♥' : '♡'}</Text>
-          </TouchableOpacity>
-        )}
+
+        {/* Contenu */}
+        <View style={s.cardBody}>
+          <Text style={[s.cardTitle, locked && s.lockedText]} numberOfLines={2}>{item.title}</Text>
+          {!locked && item.excerpt
+            ? <Text style={s.cardExcerpt} numberOfLines={2}>{item.excerpt}</Text>
+            : null
+          }
+          {!locked && (
+            <View style={s.cardFooter}>
+              <View style={[s.startPill, { borderColor: accent + '60', backgroundColor: accent + '15' }]}>
+                <Text style={[s.startPillText, { color: accent }]}>Commencer →</Text>
+              </View>
+            </View>
+          )}
+        </View>
       </TouchableOpacity>
     )
   }, [contribScore, isFavorite, toggleFav])
@@ -236,8 +247,7 @@ export default function CoursesScreen() {
           ref={listRef}
           data={filtered}
           keyExtractor={item => item.id}
-          contentContainerStyle={filtered.length === 0 ? s.emptyContainer : { paddingBottom: 16 }}
-          ItemSeparatorComponent={() => <View style={s.sep} />}
+          contentContainerStyle={filtered.length === 0 ? s.emptyContainer : { paddingTop: 14, paddingBottom: 24 }}
           renderItem={renderItem}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.gold} />}
           ListEmptyComponent={
@@ -286,20 +296,35 @@ const s = StyleSheet.create({
   contribValue: { fontFamily: 'Courier New', fontSize: 10, color: colors.gold2 },
   resultCount: { fontFamily: 'Courier New', fontSize: 10, color: colors.muted, marginLeft: 6 },
   emptyContainer: { flex: 1 },
-  sep: { height: 1, backgroundColor: colors.border, marginLeft: 24 },
-  item: { paddingVertical: 18, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 24 },
-  itemLocked: { opacity: 0.55 },
-  dot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0, marginTop: 2 },
-  itemBody: { flex: 1, gap: 3 },
-  catRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  cat: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 2, color: colors.muted },
-  lockPill: { backgroundColor: 'rgba(196,150,58,0.12)', borderWidth: 1, borderColor: 'rgba(196,150,58,0.25)', borderRadius: 100, paddingHorizontal: 7, paddingVertical: 2 },
+  // Cards redesign
+  card: {
+    marginHorizontal: 20, marginBottom: 14,
+    borderRadius: 18, borderWidth: 1, borderColor: colors.border,
+    backgroundColor: colors.bg1, overflow: 'hidden',
+  },
+  cardLocked: { opacity: 0.6 },
+  cardTop: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 14, paddingVertical: 10,
+    borderBottomWidth: 1, borderBottomColor: colors.border,
+  },
+  catBadge: {
+    paddingHorizontal: 10, paddingVertical: 4, borderRadius: 100,
+    borderWidth: 1,
+  },
+  catBadgeText: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 2 },
+  lockPill: { backgroundColor: 'rgba(196,150,58,0.12)', borderWidth: 1, borderColor: 'rgba(196,150,58,0.25)', borderRadius: 100, paddingHorizontal: 8, paddingVertical: 3 },
   lockPillText: { fontFamily: 'Courier New', fontSize: 8, color: colors.gold2, letterSpacing: 0.5 },
-  itemTitle: { fontSize: 15, fontWeight: '700', color: colors.fg, letterSpacing: -0.2 },
+  cardBody: { padding: 16, gap: 8 },
+  cardTitle: { fontSize: 18, fontWeight: '900', color: colors.fg, letterSpacing: -0.5, lineHeight: 24 },
   lockedText: { color: colors.dim },
-  excerpt: { fontSize: 12, color: colors.dim, lineHeight: 17 },
-  lockBadge: { fontSize: 11, color: colors.gold2, marginTop: 4 },
-  favBtn: { padding: 4 },
+  cardExcerpt: { fontSize: 13, color: colors.muted, lineHeight: 19 },
+  cardFooter: { marginTop: 4 },
+  startPill: {
+    alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 7,
+    borderRadius: 100, borderWidth: 1,
+  },
+  startPillText: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 1 },
   favIcon: { fontSize: 18, color: colors.dim },
   favIconActive: { color: '#FF6B8A' },
 })
