@@ -6,9 +6,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useLocalSearchParams, router } from 'expo-router'
 import * as Haptics from 'expo-haptics'
-import { supabase } from '../../lib/supabase'
+import { fetchPodcastById } from '../../lib/podcasts-cdn'
 import { useAudioPlayer, formatTime } from '../../lib/audio-player'
-import { trackContentView, trackDownloadEvent } from '../../lib/analytics'
 import { useFavorites } from '../../lib/useFavorites'
 import { isDownloaded, downloadAudio, deleteDownload, getLocalUri } from '../../lib/downloads'
 import { colors } from '../../lib/theme'
@@ -40,18 +39,11 @@ export default function PodcastDetailScreen() {
   const isPlaying = isCurrentTrack && player.playing
 
   useEffect(() => {
-    supabase.from('podcasts')
-      .select('id, episode_title, series_title, audio_url, duration_sec, episode_number, description')
-      .eq('id', id).single()
-      .then(async ({ data }) => {
-        setEpisode(data)
-        if (data) {
-          setDownloaded(await isDownloaded(data.id))
-          const { data: { user } } = await supabase.auth.getUser()
-          if (user) trackContentView(user.id, data.id, 'podcast')
-        }
-        setLoading(false)
-      })
+    fetchPodcastById(id ?? '').then(async (data) => {
+      setEpisode(data)
+      if (data) setDownloaded(await isDownloaded(data.id))
+      setLoading(false)
+    }).catch(() => setLoading(false))
   }, [id])
 
   const handlePlayPause = useCallback(async () => {
@@ -97,8 +89,6 @@ export default function PodcastDetailScreen() {
     try {
       await downloadAudio(episode.id, episode.audio_url, setDlProgress)
       setDownloaded(true)
-      const { data: { user } } = await supabase.auth.getUser()
-      if (user) trackDownloadEvent(user.id, episode.id, 'podcast')
     } catch {
       Alert.alert('Échec', 'Vérifiez votre connexion et réessayez.')
     } finally { setDownloading(false); setDlProgress(0) }
