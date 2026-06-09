@@ -7,7 +7,8 @@ import * as Haptics from 'expo-haptics'
 import { useDebounce } from '../../lib/useDebounce'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { router } from 'expo-router'
-import { supabase } from '../../lib/supabase'
+import { fetchPodcastCatalog } from '../../lib/podcasts-cdn'
+import { useContribution } from '../../lib/useContribution'
 import { colors } from '../../lib/theme'
 import { getBulkDownloadedIds } from '../../lib/downloads'
 import { useFavorites } from '../../lib/useFavorites'
@@ -64,7 +65,7 @@ export default function PodcastsScreen() {
   const [fetchError,         setFetchError]         = useState(false)
   const [activeCat,          setActiveCat]          = useState('Tous')
   const [sortMode,           setSortMode]           = useState<SortMode>('series')
-  const [contribution,       setContribution]       = useState(0)
+  const { score: contribution } = useContribution()
   const [downloadedIds,      setDownloadedIds]      = useState<Set<string>>(new Set())
   const [query,              setQuery]              = useState('')
   const [showFavOnly,        setShowFavOnly]        = useState(false)
@@ -80,24 +81,16 @@ export default function PodcastsScreen() {
         if (cached) { setEpisodes(cached); setLoading(false); hadCache = true }
       }
 
-      const [epRes, profileRes] = await Promise.all([
-        supabase.from('podcasts')
-          .select('id, episode_title, series_title, audio_url, duration_sec, episode_number, category, min_contribution')
-          .order('series_title').order('episode_number'),
-        supabase.auth.getUser().then(({ data: { user } }) =>
-          user ? supabase.from('profiles').select('contribution_score').eq('id', user.id).single() : null
-        ),
-      ])
-
-      if (epRes.error) { if (!hadCache) setFetchError(true); return }
-
-      const eps = epRes.data ?? []
-      setEpisodes(eps)
-      await setCached('podcasts_list', eps)
-      if (profileRes?.data?.contribution_score != null)
-        setContribution(Math.min(100, Math.max(0, profileRes.data.contribution_score)))
-      if (eps.length > 0)
+      const eps = await fetchPodcastCatalog()
+      const sorted = [...eps].sort((a, b) => {
+        const s = a.series_title.localeCompare(b.series_title)
+        return s !== 0 ? s : a.episode_number - b.episode_number
+      })
+      setEpisodes(sorted)
+      await setCached('podcasts_list', sorted)
+      if (eps.length > 0) {
         setDownloadedIds(await getBulkDownloadedIds(eps.map(e => e.id)))
+      }
     } catch {
       setFetchError(true)
     }
