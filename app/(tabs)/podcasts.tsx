@@ -1,5 +1,8 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
-import { View, Text, FlatList, TouchableOpacity, TextInput, StyleSheet, RefreshControl } from 'react-native'
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
+import {
+  View, Text, SectionList, FlatList, TouchableOpacity,
+  TextInput, StyleSheet, RefreshControl, SectionListRenderItemInfo,
+} from 'react-native'
 import * as Haptics from 'expo-haptics'
 import { useDebounce } from '../../lib/useDebounce'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -24,41 +27,47 @@ type Episode = {
   min_contribution: number | null
 }
 
+type Section = { title: string; category: string | null; data: Episode[] }
+
 const CATS = ['Tous', 'Marketing', 'Funnels', 'Mindset', 'Content', 'Business']
 
-const CAT_CHIP_COLORS: Record<string, { border: string; bg: string; text: string }> = {
-  Tous:      { border: 'rgba(255,255,255,0.12)', bg: 'transparent', text: 'rgba(245,245,240,0.5)' },
-  Marketing: { border: 'rgba(59,130,246,0.4)', bg: 'rgba(59,130,246,0.08)', text: '#60A5FA' },
-  Funnels:   { border: 'rgba(139,92,246,0.4)', bg: 'rgba(139,92,246,0.08)', text: '#A78BFA' },
-  Business:  { border: 'rgba(16,185,129,0.4)', bg: 'rgba(16,185,129,0.08)', text: '#34D399' },
-  Content:   { border: 'rgba(245,158,11,0.4)', bg: 'rgba(245,158,11,0.08)', text: '#FCD34D' },
-  Mindset:   { border: 'rgba(236,72,153,0.4)', bg: 'rgba(236,72,153,0.08)', text: '#F472B6' },
+const CAT_CHIP: Record<string, { border: string; bg: string; text: string }> = {
+  Tous:      { border: 'rgba(255,255,255,0.12)', bg: 'transparent',              text: 'rgba(245,245,240,0.5)' },
+  Marketing: { border: 'rgba(59,130,246,0.4)',   bg: 'rgba(59,130,246,0.08)',    text: '#60A5FA' },
+  Funnels:   { border: 'rgba(139,92,246,0.4)',   bg: 'rgba(139,92,246,0.08)',    text: '#A78BFA' },
+  Business:  { border: 'rgba(16,185,129,0.4)',   bg: 'rgba(16,185,129,0.08)',    text: '#34D399' },
+  Content:   { border: 'rgba(245,158,11,0.4)',   bg: 'rgba(245,158,11,0.08)',    text: '#FCD34D' },
+  Mindset:   { border: 'rgba(236,72,153,0.4)',   bg: 'rgba(236,72,153,0.08)',    text: '#F472B6' },
 }
 
 const CAT_COLORS: Record<string, string> = {
   marketing: '#60A5FA', funnels: '#A78BFA', business: '#34D399',
-  content: '#FCD34D', mindset: '#F472B6',
+  content: '#FCD34D',   mindset: '#F472B6',
 }
 const CAT_BG: Record<string, string> = {
   marketing: 'rgba(59,130,246,0.15)', funnels: 'rgba(139,92,246,0.15)',
-  business: 'rgba(16,185,129,0.15)', content: 'rgba(245,158,11,0.15)',
-  mindset: 'rgba(236,72,153,0.15)',
+  business:  'rgba(16,185,129,0.15)', content: 'rgba(245,158,11,0.15)',
+  mindset:   'rgba(236,72,153,0.15)',
 }
 
-type SortMode = 'title' | 'series'
+const fmt = (sec: number | null) => sec ? `${Math.floor(sec / 60)} min` : ''
+
+type SortMode = 'series' | 'az'
 
 export default function PodcastsScreen() {
-  const listRef = useRef<FlatList<Episode>>(null)
-  const [episodes, setEpisodes] = useState<Episode[]>([])
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-  const [fetchError, setFetchError] = useState(false)
-  const [activecat, setActiveCat] = useState('Tous')
-  const [sortMode, setSortMode] = useState<SortMode>('series')
-  const [contribution, setContribution] = useState(0)
-  const [downloadedIds, setDownloadedIds] = useState<Set<string>>(new Set())
-  const [query, setQuery] = useState('')
-  const [showFavOnly, setShowFavOnly] = useState(false)
+  const sectionListRef = useRef<SectionList<Episode, Section>>(null)
+  const flatListRef    = useRef<FlatList<Episode>>(null)
+
+  const [episodes,           setEpisodes]           = useState<Episode[]>([])
+  const [loading,            setLoading]            = useState(true)
+  const [refreshing,         setRefreshing]         = useState(false)
+  const [fetchError,         setFetchError]         = useState(false)
+  const [activeCat,          setActiveCat]          = useState('Tous')
+  const [sortMode,           setSortMode]           = useState<SortMode>('series')
+  const [contribution,       setContribution]       = useState(0)
+  const [downloadedIds,      setDownloadedIds]      = useState<Set<string>>(new Set())
+  const [query,              setQuery]              = useState('')
+  const [showFavOnly,        setShowFavOnly]        = useState(false)
   const debouncedQuery = useDebounce(query, 250)
   const { isFavorite, toggle: toggleFav } = useFavorites('podcast')
 
@@ -79,27 +88,22 @@ export default function PodcastsScreen() {
           user ? supabase.from('profiles').select('contribution_score').eq('id', user.id).single() : null
         ),
       ])
-      if (epRes.error) {
-        if (!hadCache) setFetchError(true)
-        return
-      }
+
+      if (epRes.error) { if (!hadCache) setFetchError(true); return }
+
       const eps = epRes.data ?? []
       setEpisodes(eps)
       await setCached('podcasts_list', eps)
-      if (profileRes?.data?.contribution_score != null) {
+      if (profileRes?.data?.contribution_score != null)
         setContribution(Math.min(100, Math.max(0, profileRes.data.contribution_score)))
-      }
-      if (eps.length > 0) {
+      if (eps.length > 0)
         setDownloadedIds(await getBulkDownloadedIds(eps.map(e => e.id)))
-      }
     } catch {
       setFetchError(true)
     }
   }, [])
 
-  useEffect(() => {
-    loadData().finally(() => setLoading(false))
-  }, [loadData])
+  useEffect(() => { loadData().finally(() => setLoading(false)) }, [loadData])
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true)
@@ -107,31 +111,57 @@ export default function PodcastsScreen() {
     setRefreshing(false)
   }, [loadData])
 
-  const filtered = episodes.filter(e => {
-    const matchCat = activecat === 'Tous' || e.category?.toLowerCase() === activecat.toLowerCase()
-    const matchQ = !debouncedQuery.trim() || e.episode_title.toLowerCase().includes(debouncedQuery.toLowerCase()) || e.series_title.toLowerCase().includes(debouncedQuery.toLowerCase())
+  // ── Filtered flat list ────────────────────────────────────────────────────
+
+  const filtered = useMemo(() => episodes.filter(e => {
+    const matchCat = activeCat === 'Tous' || e.category?.toLowerCase() === activeCat.toLowerCase()
+    const matchQ   = !debouncedQuery.trim()
+      || e.episode_title.toLowerCase().includes(debouncedQuery.toLowerCase())
+      || e.series_title.toLowerCase().includes(debouncedQuery.toLowerCase())
     const matchFav = !showFavOnly || isFavorite(e.id)
     return matchCat && matchQ && matchFav
-  }).sort((a, b) => {
-    if (sortMode === 'title') return a.episode_title.localeCompare(b.episode_title)
-    const s = a.series_title.localeCompare(b.series_title)
-    return s !== 0 ? s : a.episode_number - b.episode_number
-  })
+  }), [episodes, activeCat, debouncedQuery, showFavOnly, isFavorite])
 
-  const fmt = (sec: number | null) => sec ? `${Math.floor(sec / 60)} min` : ''
+  // ── Grouped sections (Série mode) ────────────────────────────────────────
 
-  const renderItem = useCallback(({ item }: { item: Episode }) => {
-    const locked = (item.min_contribution ?? 0) > contribution
-    const dl = downloadedIds.has(item.id)
-    const catKey = item.category?.toLowerCase() ?? ''
-    const catColor = CAT_COLORS[catKey] ?? colors.gold2
-    const catBg = CAT_BG[catKey] ?? 'rgba(196,150,58,0.15)'
-    const initials = (item.series_title ?? 'MV').split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase()
+  const sections = useMemo<Section[]>(() => {
+    const map = new Map<string, Episode[]>()
+    for (const ep of filtered) {
+      const key = ep.series_title ?? 'Sans titre'
+      if (!map.has(key)) map.set(key, [])
+      map.get(key)!.push(ep)
+    }
+    return Array.from(map.entries()).map(([title, data]) => ({
+      title,
+      category: data[0]?.category ?? null,
+      data,
+    }))
+  }, [filtered])
+
+  // ── A-Z flat list ─────────────────────────────────────────────────────────
+
+  const sortedAZ = useMemo(() =>
+    [...filtered].sort((a, b) => a.episode_title.localeCompare(b.episode_title, 'fr')),
+  [filtered])
+
+  const totalEpisodes = filtered.length
+  const isEmpty = totalEpisodes === 0
+
+  // ── Render helpers ────────────────────────────────────────────────────────
+
+  const renderEpisode = useCallback((item: Episode, inSection?: boolean) => {
+    const locked    = (item.min_contribution ?? 0) > contribution
+    const dl        = downloadedIds.has(item.id)
+    const catKey    = item.category?.toLowerCase() ?? ''
+    const catColor  = CAT_COLORS[catKey] ?? colors.gold2
+    const catBg     = CAT_BG[catKey]    ?? 'rgba(196,150,58,0.15)'
+    const initials  = (item.series_title ?? 'MV')
+      .split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase()
     const fav = isFavorite(item.id)
 
     return (
       <TouchableOpacity
-        style={[s.item, locked && s.itemLocked]}
+        style={[s.item, locked && s.itemLocked, inSection && s.itemIndented]}
         onPress={() => locked ? null : router.push({ pathname: '/podcast/[id]', params: { id: item.id } })}
         activeOpacity={locked ? 1 : 0.8}
         onPressIn={() => !locked && Haptics.selectionAsync()}
@@ -151,18 +181,37 @@ export default function PodcastsScreen() {
 
         {/* Info */}
         <View style={s.itemBody}>
-          <Text style={[s.series, { color: locked ? colors.dim : catColor }]} numberOfLines={1}>
-            {item.series_title?.toUpperCase()}
-            {locked ? ` · ${item.min_contribution}%` : ''}
+          {/* Show series only in A-Z mode (not in section view — header already shows it) */}
+          {!inSection && (
+            <Text style={[s.series, { color: locked ? colors.dim : catColor }]} numberOfLines={1}>
+              {item.series_title?.toUpperCase()}
+              {locked ? ` · ${item.min_contribution}%` : ''}
+            </Text>
+          )}
+          <Text style={[s.itemTitle, locked && s.dimText]} numberOfLines={2}>
+            {item.episode_title}
           </Text>
-          <Text style={[s.itemTitle, locked && s.dimText]} numberOfLines={2}>{item.episode_title}</Text>
           <View style={s.metaRow}>
-            {item.duration_sec ? <Text style={s.meta}>Ép. {item.episode_number} · {fmt(item.duration_sec)}</Text> : null}
-            {dl && !locked && <View style={s.dlChip}><Text style={s.dlChipText}>↓ Offline</Text></View>}
+            {item.episode_number > 0 && (
+              <Text style={s.meta}>Ép. {item.episode_number}</Text>
+            )}
+            {item.duration_sec ? (
+              <Text style={s.meta}>{fmt(item.duration_sec)}</Text>
+            ) : null}
+            {locked && (
+              <View style={s.lockPill}>
+                <Text style={s.lockPillText}>P2P {item.min_contribution}%</Text>
+              </View>
+            )}
+            {dl && !locked && (
+              <View style={s.dlChip}>
+                <Text style={s.dlChipText}>↓ Offline</Text>
+              </View>
+            )}
           </View>
         </View>
 
-        {/* Actions */}
+        {/* Favorite */}
         {!locked && (
           <TouchableOpacity
             onPress={() => { Haptics.selectionAsync(); toggleFav(item.id) }}
@@ -175,58 +224,127 @@ export default function PodcastsScreen() {
     )
   }, [contribution, downloadedIds, isFavorite, toggleFav])
 
-  return (
-    <SafeAreaView style={s.root} edges={['top']}>
-      <OfflineBanner />
+  const renderSectionItem = useCallback(({ item }: SectionListRenderItemInfo<Episode, Section>) =>
+    renderEpisode(item, true),
+  [renderEpisode])
 
+  const renderAZItem = useCallback(({ item }: { item: Episode }) =>
+    renderEpisode(item, false),
+  [renderEpisode])
+
+  const renderSectionHeader = useCallback(({ section }: { section: Section }) => {
+    const catKey   = section.category?.toLowerCase() ?? ''
+    const catColor = CAT_COLORS[catKey] ?? colors.gold2
+    const catBg    = CAT_BG[catKey]    ?? 'rgba(196,150,58,0.15)'
+    const count    = section.data.length
+    const lockedCount = section.data.filter(e => (e.min_contribution ?? 0) > contribution).length
+
+    return (
+      <View style={[s.sectionHeader, { borderLeftColor: catColor }]}>
+        <View style={[s.sectionArtwork, { backgroundColor: catBg }]}>
+          <Text style={[s.sectionArtworkText, { color: catColor }]}>
+            {section.title.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()}
+          </Text>
+        </View>
+        <View style={s.sectionHeaderBody}>
+          <Text style={s.sectionTitle} numberOfLines={1}>{section.title}</Text>
+          <View style={s.sectionMeta}>
+            <Text style={[s.sectionCat, { color: catColor }]}>
+              {(section.category ?? 'AUTRE').toUpperCase()}
+            </Text>
+            <Text style={s.sectionDot}>·</Text>
+            <Text style={s.sectionCount}>
+              {count} ép.{lockedCount > 0 ? ` · ${lockedCount} verrouillé${lockedCount > 1 ? 's' : ''}` : ''}
+            </Text>
+          </View>
+        </View>
+      </View>
+    )
+  }, [contribution])
+
+  const scrollToTop = useCallback(() => {
+    setTimeout(() => {
+      sectionListRef.current?.scrollToLocation({ sectionIndex: 0, itemIndex: 0, animated: true, viewOffset: 0 })
+      flatListRef.current?.scrollToOffset({ offset: 0, animated: true })
+    }, 50)
+  }, [])
+
+  // ── Empty state ───────────────────────────────────────────────────────────
+
+  const emptyComp = (
+    <EmptyState
+      icon={showFavOnly ? '♥' : query ? '🔍' : '◉'}
+      title={showFavOnly ? 'Aucun favori' : query ? 'Aucun résultat' : 'Aucun épisode'}
+      subtitle={
+        showFavOnly  ? 'Marquez des épisodes comme favoris avec ♡'
+        : query      ? `Aucun résultat pour "${query}"`
+        : activeCat !== 'Tous' ? `Aucun épisode dans "${activeCat}" pour l'instant.`
+        : 'Les podcasts seront disponibles prochainement.'
+      }
+      variant={showFavOnly ? 'favorites' : query ? 'search' : 'empty'}
+      actionLabel={showFavOnly ? 'Voir tous' : query ? 'Effacer' : activeCat !== 'Tous' ? 'Voir tous' : undefined}
+      onAction={
+        showFavOnly      ? () => setShowFavOnly(false)
+        : query          ? () => setQuery('')
+        : activeCat !== 'Tous' ? () => setActiveCat('Tous')
+        : undefined
+      }
+    />
+  )
+
+  // ── Header component (shared) ─────────────────────────────────────────────
+
+  const ListHeader = (
+    <>
       <View style={s.header}>
         <View style={s.headerTop}>
           <Text style={s.eyebrow}>AUDIO</Text>
           <View style={s.headerActions}>
             <TouchableOpacity
-              style={s.sortBtn}
+              style={[s.sortBtn, sortMode === 'series' && s.sortBtnActive]}
               onPress={() => {
                 Haptics.selectionAsync()
-                setSortMode(m => m === 'series' ? 'title' : 'series')
-                setTimeout(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }), 50)
+                setSortMode(m => m === 'series' ? 'az' : 'series')
+                scrollToTop()
               }}
             >
-              <Text style={s.sortBtnText}>{sortMode === 'series' ? 'Série' : 'A–Z'}</Text>
+              <Text style={[s.sortBtnText, sortMode === 'series' && s.sortBtnTextActive]}>
+                {sortMode === 'series' ? '≡ Séries' : 'A–Z'}
+              </Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[s.favFilter, showFavOnly && s.favFilterActive]}
-              onPress={() => { Haptics.selectionAsync(); setShowFavOnly(v => !v) }}
+              onPress={() => { Haptics.selectionAsync(); setShowFavOnly(v => !v); scrollToTop() }}
             >
               <Text style={[s.favFilterText, showFavOnly && s.favFilterTextActive]}>♥ Favoris</Text>
             </TouchableOpacity>
           </View>
         </View>
+
         <Text style={s.title}>Podcasts</Text>
+
         <TextInput
           style={s.search}
-          placeholder="Rechercher épisodes…"
+          placeholder="Rechercher épisodes ou séries…"
           placeholderTextColor={colors.dim}
           value={query}
-          onChangeText={setQuery}
+          onChangeText={t => { setQuery(t); scrollToTop() }}
         />
       </View>
 
+      {/* Category filter */}
       <View style={s.cats}>
         <FlatList
           horizontal showsHorizontalScrollIndicator={false}
           data={CATS} keyExtractor={c => c}
           contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
           renderItem={({ item }) => {
-            const chip = CAT_CHIP_COLORS[item] ?? CAT_CHIP_COLORS.Tous
-            const isActive = activecat === item
+            const chip     = CAT_CHIP[item] ?? CAT_CHIP.Tous
+            const isActive = activeCat === item
             return (
               <TouchableOpacity
                 style={[s.catBtn, isActive && { borderColor: chip.border, backgroundColor: chip.bg }]}
-                onPress={() => {
-                  Haptics.selectionAsync()
-                  setActiveCat(item)
-                  setTimeout(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }), 50)
-                }}
+                onPress={() => { Haptics.selectionAsync(); setActiveCat(item); scrollToTop() }}
               >
                 <Text style={[s.catText, isActive && { color: chip.text }]}>{item}</Text>
               </TouchableOpacity>
@@ -235,53 +353,85 @@ export default function PodcastsScreen() {
         />
       </View>
 
+      {/* P2P contribution bar */}
       <View style={s.contrib}>
         <Text style={s.contribLabel}>CONTRIBUTION P2P</Text>
         <View style={s.contribBar}>
           <View style={[s.contribFill, { width: `${contribution}%` as any }]} />
         </View>
         <Text style={s.contribValue}>{contribution}%</Text>
-        {!loading && (activecat !== 'Tous' || query || showFavOnly) && (
-          <Text style={s.resultCount}>{filtered.length}</Text>
+        {!loading && (activeCat !== 'Tous' || query || showFavOnly) && (
+          <Text style={s.resultCount}>{totalEpisodes} ép.</Text>
         )}
       </View>
 
-      {loading ? (
-        <View style={{ paddingTop: 8 }}>
-          {[1,2,3,4,5].map(i => <SkeletonPodcast key={i} />)}
+      {/* Series count badge in series mode */}
+      {!loading && !isEmpty && sortMode === 'series' && (
+        <View style={s.seriesMeta}>
+          <Text style={s.seriesMetaText}>
+            {sections.length} SÉRIE{sections.length > 1 ? 'S' : ''} · {totalEpisodes} ÉPISODE{totalEpisodes > 1 ? 'S' : ''}
+          </Text>
         </View>
+      )}
+    </>
+  )
+
+  // ── Render ────────────────────────────────────────────────────────────────
+
+  return (
+    <SafeAreaView style={s.root} edges={['top']}>
+      <OfflineBanner />
+
+      {loading ? (
+        <>
+          {ListHeader}
+          <View style={{ paddingTop: 8 }}>
+            {[1,2,3,4,5].map(i => <SkeletonPodcast key={i} />)}
+          </View>
+        </>
       ) : fetchError ? (
-        <EmptyState
-          icon="⚠"
-          title="Erreur de chargement"
-          subtitle="Impossible de récupérer les podcasts. Vérifiez votre connexion."
-          variant="empty"
-          actionLabel="↻ Réessayer"
-          onAction={() => { setLoading(true); loadData().finally(() => setLoading(false)) }}
+        <>
+          {ListHeader}
+          <EmptyState
+            icon="⚠"
+            title="Erreur de chargement"
+            subtitle="Impossible de récupérer les podcasts. Vérifiez votre connexion."
+            variant="empty"
+            actionLabel="↻ Réessayer"
+            onAction={() => { setLoading(true); loadData().finally(() => setLoading(false)) }}
+          />
+        </>
+      ) : sortMode === 'series' ? (
+        /* ── GROUPED BY SERIES ── */
+        <SectionList
+          ref={sectionListRef}
+          sections={sections}
+          keyExtractor={item => item.id}
+          renderItem={renderSectionItem}
+          renderSectionHeader={renderSectionHeader}
+          SectionSeparatorComponent={() => <View style={s.sectionSep} />}
+          ItemSeparatorComponent={() => <View style={s.sep} />}
+          ListHeaderComponent={ListHeader}
+          ListEmptyComponent={emptyComp}
+          contentContainerStyle={isEmpty ? s.emptyContainer : s.list}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.gold} />
+          }
+          stickySectionHeadersEnabled={false}
         />
       ) : (
+        /* ── A-Z FLAT LIST ── */
         <FlatList
-          ref={listRef}
-          data={filtered}
+          ref={flatListRef}
+          data={sortedAZ}
           keyExtractor={item => item.id}
-          contentContainerStyle={filtered.length === 0 ? s.emptyContainer : s.list}
+          renderItem={renderAZItem}
           ItemSeparatorComponent={() => <View style={s.sep} />}
-          renderItem={renderItem}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.gold} />}
-          ListEmptyComponent={
-            <EmptyState
-              icon={showFavOnly ? '♥' : query ? '🔍' : '◉'}
-              title={showFavOnly ? 'Aucun favori' : query ? 'Aucun résultat' : 'Aucun épisode'}
-              subtitle={
-                showFavOnly ? 'Marquez des épisodes comme favoris avec le bouton ♡'
-                : query ? `Aucun épisode ne correspond à "${query}"`
-                : activecat !== 'Tous' ? `Aucun épisode dans "${activecat}" pour l'instant.`
-                : 'Les podcasts seront disponibles prochainement.'
-              }
-              variant={showFavOnly ? 'favorites' : query ? 'search' : 'empty'}
-              actionLabel={showFavOnly ? 'Voir tous' : query ? 'Effacer' : activecat !== 'Tous' ? 'Voir tous' : undefined}
-              onAction={showFavOnly ? () => setShowFavOnly(false) : query ? () => setQuery('') : activecat !== 'Tous' ? () => setActiveCat('Tous') : undefined}
-            />
+          ListHeaderComponent={ListHeader}
+          ListEmptyComponent={emptyComp}
+          contentContainerStyle={isEmpty ? s.emptyContainer : s.list}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.gold} />
           }
         />
       )}
@@ -291,34 +441,81 @@ export default function PodcastsScreen() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  header: { paddingHorizontal: 24, paddingTop: 28, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: colors.border, gap: 12 },
-  headerTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+
+  /* Header */
+  header:        { paddingHorizontal: 24, paddingTop: 28, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: colors.border, gap: 12 },
+  headerTop:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  sortBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: 100, paddingHorizontal: 10, paddingVertical: 5 },
-  sortBtnText: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 1, color: colors.dim },
-  favFilter: { borderWidth: 1, borderColor: colors.border, borderRadius: 100, paddingHorizontal: 12, paddingVertical: 5 },
-  favFilterActive: { borderColor: '#FF6B8A', backgroundColor: 'rgba(255,107,138,0.08)' },
-  favFilterText: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 1, color: colors.dim },
-  favFilterTextActive: { color: '#FF6B8A' },
-  search: { backgroundColor: colors.bg1, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 11, color: colors.fg, fontSize: 14 },
-  eyebrow: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 3, color: colors.muted, marginBottom: 8 },
-  title: { fontSize: 32, fontWeight: '900', color: colors.fg, letterSpacing: -1 },
-  cats: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: colors.border },
+  eyebrow:       { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 3, color: colors.muted },
+  title:         { fontSize: 32, fontWeight: '900', color: colors.fg, letterSpacing: -1 },
+  search: {
+    backgroundColor: colors.bg1, borderWidth: 1, borderColor: colors.border,
+    borderRadius: 8, paddingHorizontal: 14, paddingVertical: 11,
+    color: colors.fg, fontSize: 14,
+  },
+
+  /* Sort / filter buttons */
+  sortBtn: {
+    borderWidth: 1, borderColor: colors.border, borderRadius: 100,
+    paddingHorizontal: 12, paddingVertical: 5,
+  },
+  sortBtnActive:     { borderColor: colors.gold, backgroundColor: 'rgba(196,150,58,0.08)' },
+  sortBtnText:       { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 1, color: colors.dim },
+  sortBtnTextActive: { color: colors.gold2 },
+  favFilter:          { borderWidth: 1, borderColor: colors.border, borderRadius: 100, paddingHorizontal: 12, paddingVertical: 5 },
+  favFilterActive:    { borderColor: '#FF6B8A', backgroundColor: 'rgba(255,107,138,0.08)' },
+  favFilterText:      { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 1, color: colors.dim },
+  favFilterTextActive:{ color: '#FF6B8A' },
+
+  /* Category chips */
+  cats:   { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: colors.border },
   catBtn: { paddingHorizontal: 16, paddingVertical: 7, borderRadius: 100, borderWidth: 1, borderColor: colors.border },
-  catBtnActive: { borderColor: colors.gold, backgroundColor: 'rgba(196,150,58,0.08)' },
-  catText: { fontFamily: 'Courier New', fontSize: 10, letterSpacing: 2, color: colors.muted },
-  catTextActive: { color: colors.gold2 },
-  contrib: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 24, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border },
+  catText:{ fontFamily: 'Courier New', fontSize: 10, letterSpacing: 2, color: colors.muted },
+
+  /* Contribution bar */
+  contrib:      { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 24, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border },
   contribLabel: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 2, color: colors.muted },
-  contribBar: { flex: 1, height: 3, backgroundColor: colors.border, borderRadius: 2, overflow: 'hidden' },
-  contribFill: { height: '100%', backgroundColor: colors.gold, borderRadius: 2 },
+  contribBar:   { flex: 1, height: 3, backgroundColor: colors.border, borderRadius: 2, overflow: 'hidden' },
+  contribFill:  { height: '100%', backgroundColor: colors.gold, borderRadius: 2 },
   contribValue: { fontFamily: 'Courier New', fontSize: 10, color: colors.gold2 },
-  resultCount: { fontFamily: 'Courier New', fontSize: 10, color: colors.muted, marginLeft: 6 },
-  list: { paddingHorizontal: 24 },
+  resultCount:  { fontFamily: 'Courier New', fontSize: 10, color: colors.muted, marginLeft: 6 },
+
+  /* Series meta bar */
+  seriesMeta:     { paddingHorizontal: 24, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border },
+  seriesMetaText: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 2, color: colors.dim },
+
+  /* Section header */
+  sectionHeader: {
+    flexDirection: 'row', alignItems: 'center', gap: 14,
+    paddingHorizontal: 20, paddingTop: 20, paddingBottom: 12,
+    borderLeftWidth: 3, marginLeft: 0,
+    backgroundColor: colors.bg,
+  },
+  sectionArtwork: {
+    width: 48, height: 48, borderRadius: 12, flexShrink: 0,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  sectionArtworkText: { fontSize: 16, fontWeight: '900', letterSpacing: -0.5 },
+  sectionHeaderBody:  { flex: 1, gap: 4 },
+  sectionTitle:       { fontSize: 16, fontWeight: '800', color: colors.fg, letterSpacing: -0.3 },
+  sectionMeta:        { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  sectionCat:         { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 1.5 },
+  sectionDot:         { fontSize: 10, color: colors.dim },
+  sectionCount:       { fontFamily: 'Courier New', fontSize: 9, color: colors.dim, letterSpacing: 0.5 },
+
+  /* Section / item separators */
+  sectionSep: { height: 1, backgroundColor: colors.border, marginHorizontal: 20, marginTop: 4 },
+  sep:        { height: 1, backgroundColor: colors.border, marginLeft: 94 },
+
+  /* Lists */
+  list:           { paddingBottom: 24 },
   emptyContainer: { flex: 1 },
-  sep: { height: 1, backgroundColor: colors.border, marginLeft: 94 },
-  item: { paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20 },
-  itemLocked: { opacity: 0.5 },
+
+  /* Episode row */
+  item:        { paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20 },
+  itemIndented:{ paddingLeft: 24 },
+  itemLocked:  { opacity: 0.5 },
+
   artwork: {
     width: 62, height: 62, borderRadius: 14, flexShrink: 0,
     alignItems: 'center', justifyContent: 'center', position: 'relative',
@@ -331,17 +528,20 @@ const s = StyleSheet.create({
     borderWidth: 2.5, borderColor: colors.bg,
   },
   artworkPlayIcon: { fontSize: 8, color: '#fff', fontWeight: '900' },
-  lockIcon: { fontSize: 20 },
-  itemBody: { flex: 1, gap: 3 },
-  series: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 2 },
-  lockPill: { backgroundColor: 'rgba(196,150,58,0.12)', borderWidth: 1, borderColor: 'rgba(196,150,58,0.25)', borderRadius: 100, paddingHorizontal: 7, paddingVertical: 2 },
-  lockPillText: { fontFamily: 'Courier New', fontSize: 8, color: colors.gold2, letterSpacing: 0.5 },
+  lockIcon:    { fontSize: 20 },
+
+  itemBody:  { flex: 1, gap: 3 },
+  series:    { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 2 },
   itemTitle: { fontSize: 14, fontWeight: '700', color: colors.fg, letterSpacing: -0.2, lineHeight: 19 },
-  dimText: { color: colors.dim },
-  metaRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  meta: { fontSize: 11, color: colors.dim },
-  dlChip: { backgroundColor: 'rgba(74,222,128,0.12)', borderRadius: 100, paddingHorizontal: 7, paddingVertical: 2 },
-  dlChipText: { fontFamily: 'Courier New', fontSize: 8, color: '#4ADE80', letterSpacing: 1 },
-  favIcon: { fontSize: 20, color: colors.dim },
+  dimText:   { color: colors.dim },
+  metaRow:   { flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
+  meta:      { fontSize: 11, color: colors.dim },
+
+  lockPill:     { backgroundColor: 'rgba(196,150,58,0.12)', borderWidth: 1, borderColor: 'rgba(196,150,58,0.25)', borderRadius: 100, paddingHorizontal: 7, paddingVertical: 2 },
+  lockPillText: { fontFamily: 'Courier New', fontSize: 8, color: colors.gold2, letterSpacing: 0.5 },
+  dlChip:       { backgroundColor: 'rgba(74,222,128,0.12)', borderRadius: 100, paddingHorizontal: 7, paddingVertical: 2 },
+  dlChipText:   { fontFamily: 'Courier New', fontSize: 8, color: '#4ADE80', letterSpacing: 1 },
+
+  favIcon:       { fontSize: 20, color: colors.dim },
   favIconActive: { color: '#FF6B8A' },
 })

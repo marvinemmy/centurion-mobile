@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import {
   View, Text, TextInput, TouchableOpacity,
-  FlatList, ScrollView, StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, Alert,
+  FlatList, ScrollView, StyleSheet,
+  KeyboardAvoidingView, Platform, ActivityIndicator,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import * as Haptics from 'expo-haptics'
@@ -10,57 +11,36 @@ import { colors } from '../../lib/theme'
 
 const APP_URL = process.env.EXPO_PUBLIC_APP_URL ?? 'https://marcusvance.com'
 
-function getMarcusReply(question: string): string {
-  const q = question.toLowerCase()
-  if (q.includes('cours') && (q.includes('début') || q.includes('commenc') || q.includes('premier')))
-    return "Pour débuter, je recommande de commencer par **Marketing Digital — Les Fondamentaux** puis **Business en Ligne**. Ces deux cours posent les bases essentielles sans pré-requis. Complétez-les dans l'ordre pour une progression optimale."
-  if (q.includes('p2p') || q.includes('contribution') || q.includes('nœud') || q.includes('réseau'))
-    return "Le réseau P2P fonctionne sur un système de contribution. Plus vous participez (cours suivis, téléchargements, activité), plus votre score monte. À 25% vous débloquez le contenu intermédiaire, à 50% le contenu avancé, à 75% le catalogue complet. Activez votre licence dans Profil pour commencer."
-  if (q.includes('podcast') || q.includes('audio') || q.includes('épisode'))
-    return "Les podcasts sont organisés en séries thématiques — Business, Marketing, Mindset, Funnels. Je recommande de commencer par **Marcus Intelligence** (ma série principale) pour avoir une vue d'ensemble de mes méthodes. Téléchargez les épisodes en Wi-Fi pour les écouter hors connexion."
-  if (q.includes('télécharg') || q.includes('offline') || q.includes('hors ligne'))
-    return "Pour télécharger un podcast : ouvrez l'épisode → appuyez sur **↓ Télécharger**. Une fois téléchargé, il est disponible sans connexion. Vos téléchargements apparaissent avec le badge **Offline**. La taille totale est visible dans votre Profil."
-  if (q.includes('funnel') || q.includes('tunnel') || q.includes('vente'))
-    return "Un funnel efficace repose sur 4 étapes : Attirer (contenu gratuit) → Capturer (lead magnet + email) → Convertir (offre d'entrée) → Maximiser (upsells). Le cours **Funnels de Conversion — De 0 à 100K** détaille chaque étape avec des exemples concrets et des templates prêts à l'emploi."
-  if (q.includes('profil') || q.includes('compte') || q.includes('paramètre'))
-    return "Dans votre Profil, vous pouvez modifier vos informations personnelles, changer votre photo, voir votre score de contribution P2P et gérer vos téléchargements. Appuyez sur **Modifier** pour éditer vos champs. N'oubliez pas de sauvegarder."
-  if (q.includes('licence') || q.includes('activation') || q.includes('clé'))
-    return "La clé de licence est un code au format MV-XXXX-XXXX. Elle active votre nœud dans le réseau P2P et démarre votre score de contribution. Si vous n'avez pas encore de clé, contactez le support Marcus Vance. L'activation se fait dans Profil → Licence."
-  if (q.includes('mindset') || q.includes('mental') || q.includes('psycholog'))
-    return "Le mindset est la base de tout. Les entrepreneurs qui réussissent partagent 3 traits : l'action malgré la peur, la capacité à apprendre de l'échec, et une vision long terme. Le cours **Mindset de l'Entrepreneur Performant** couvre exactement ces points avec des exercices pratiques."
-  if (q.includes('email') || q.includes('newsletter') || q.includes('liste'))
-    return "L'email marketing reste le canal avec le meilleur ROI — en moyenne 42€ pour 1€ investi. La clé : une liste qualifiée + une séquence de nurturing automatisée. Le cours **Email Marketing & Automation** vous donne les templates et la structure complète pour lancer votre premier funnel email."
-  if (q.includes('instagram') || q.includes('tiktok') || q.includes('réseaux') || q.includes('social'))
-    return "Pour les réseaux sociaux, ma stratégie : 80% de contenu éducatif/valeur + 20% de promotion. Choisissez UNE plateforme en priorité selon votre audience. Pour les entrepreneurs B2C : Instagram ou TikTok. Pour le B2B : LinkedIn. Le cours **Content Marketing Avancé** détaille la méthode."
-  return "Bonne question. Pour aller au cœur du sujet : commencez par identifier le problème précis que vous voulez résoudre. Ensuite, les cours et ressources disponibles dans l'app vous donneront les outils concrets. Qu'est-ce qui vous bloque le plus en ce moment dans votre développement business ?"
-}
-
 const QUICK_PROMPTS = [
   'Quels cours me recommandes-tu pour débuter ?',
   'Comment progresser dans le réseau P2P ?',
-  'Quelle est la différence entre les tiers de contribution ?',
-  'Comment télécharger des podcasts en hors ligne ?',
+  'Comment télécharger des podcasts hors ligne ?',
+  'Donne-moi une stratégie marketing en 3 étapes.',
 ]
 
-type Message = { id: string; role: 'user' | 'assistant'; content: string; ts: number }
+type Message = {
+  id:   string
+  role: 'user' | 'assistant'
+  text: string
+  ts:   number
+}
 
 const INITIAL_MESSAGE: Message = {
-  id: '0',
+  id:   '0',
   role: 'assistant',
-  content: "Bonjour. Je suis le système Marcus Intelligence. Posez-moi vos questions sur les cours, votre progression, ou vos défis business.",
-  ts: Date.now(),
+  text: "MARCUS en ligne. Posez vos questions sur les cours, le réseau P2P, les podcasts, ou vos défis business.",
+  ts:   Date.now(),
 }
 
 function formatTime(ts: number): string {
-  const d = new Date(ts)
-  return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+  return new Date(ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
 }
 
 export default function AIScreen() {
-  const [messages, setMessages] = useState<Message[]>([INITIAL_MESSAGE])
-  const [input, setInput] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [suggestions, setSuggestions] = useState<{ slug: string; title: string; reason: string }[]>([])
+  const [messages,          setMessages]          = useState<Message[]>([INITIAL_MESSAGE])
+  const [input,             setInput]             = useState('')
+  const [loading,           setLoading]           = useState(false)
+  const [suggestions,       setSuggestions]       = useState<{ slug: string; title: string; reason: string }[]>([])
   const [loadingSuggestions, setLoadingSuggestions] = useState(true)
   const listRef = useRef<FlatList>(null)
 
@@ -74,9 +54,9 @@ export default function AIScreen() {
         headers: { Authorization: `Bearer ${session.access_token}` },
       })
       const data = await res.json()
-      if (data.next_courses) setSuggestions(data.next_courses)
+      if (data.next_courses?.length) setSuggestions(data.next_courses)
     } catch {
-      // suggestions are optional
+      // optional
     } finally {
       setLoadingSuggestions(false)
     }
@@ -84,96 +64,94 @@ export default function AIScreen() {
 
   const clearChat = useCallback(() => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)
-    Alert.alert(
-      'Effacer la conversation',
-      'Voulez-vous supprimer tous les messages ?',
-      [
-        { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Effacer',
-          style: 'destructive',
-          onPress: () => {
-            setMessages([{ ...INITIAL_MESSAGE, ts: Date.now() }])
-          },
-        },
-      ]
-    )
+    setMessages([{ ...INITIAL_MESSAGE, ts: Date.now() }])
   }, [])
 
-  async function sendWithContent(content: string) {
+  const sendWithContent = useCallback(async (content: string) => {
     if (!content.trim() || loading) return
-    const userMsg: Message = { id: Date.now().toString(), role: 'user', content: content.trim(), ts: Date.now() }
+
+    const userMsg: Message = {
+      id:   Date.now().toString(),
+      role: 'user',
+      text: content.trim(),
+      ts:   Date.now(),
+    }
+
     const currentMessages = [...messages, userMsg]
     setMessages(currentMessages)
     setInput('')
     setLoading(true)
 
-    try {
-      // Essai API externe, fallback sur réponses locales
-      let reply = ''
-      try {
-        const { data: { session } } = await supabase.auth.getSession()
-        const res = await fetch(`${APP_URL}/api/ai/chat`, {
-          method: 'POST',
-          signal: AbortSignal.timeout(8000),
-          headers: {
-            'Content-Type': 'application/json',
-            ...(session ? { Authorization: `Bearer ${session.access_token}` } : {}),
-          },
-          body: JSON.stringify({
-            message: content.trim(),
-            history: currentMessages.slice(-6).map(m => ({ role: m.role, content: m.content })),
-          }),
-        })
-        if (res.ok) {
-          const data = await res.json()
-          reply = data.reply ?? data.message ?? ''
-        }
-      } catch {}
+    // Build history for API (exclude initial welcome)
+    const history = currentMessages
+      .filter(m => m.id !== '0')
+      .slice(-10)
+      .map(m => ({ role: m.role, content: m.text }))
 
-      if (!reply) {
-        reply = getMarcusReply(content.trim())
-      }
-      setMessages(prev => [...prev, { id: Date.now().toString() + 'a', role: 'assistant', content: reply, ts: Date.now() }])
-    } catch {
-      setMessages(prev => [...prev, {
-        id: Date.now().toString() + 'e',
-        role: 'assistant',
-        content: getMarcusReply(content.trim()),
-        ts: Date.now(),
-      }])
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+
+      const res = await fetch(`${APP_URL}/api/ai/chat`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(20000),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
+        body: JSON.stringify({ message: content.trim(), history }),
+      })
+
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+
+      const data = await res.json()
+      const reply: string = data.reply ?? data.error ?? 'Erreur de réponse.'
+
+      setMessages(prev => [
+        ...prev,
+        { id: Date.now().toString() + 'a', role: 'assistant', text: reply, ts: Date.now() },
+      ])
+    } catch (e: unknown) {
+      const isTimeout = (e as Error)?.name === 'TimeoutError' || (e as Error)?.name === 'AbortError'
+      setMessages(prev => [
+        ...prev,
+        {
+          id:   Date.now().toString() + 'e',
+          role: 'assistant',
+          text: isTimeout
+            ? "La réponse a pris trop de temps. Réessayez."
+            : "Connexion impossible. Vérifiez votre réseau.",
+          ts: Date.now(),
+        },
+      ])
     } finally {
       setLoading(false)
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100)
     }
-  }
-
-  function sendMessage() {
-    sendWithContent(input)
-  }
+  }, [loading, messages])
 
   const renderMessage = useCallback(({ item }: { item: Message }) => (
     <View style={[s.msgWrap, item.role === 'user' ? s.msgWrapUser : s.msgWrapAI]}>
-      {item.role === 'assistant' && (
-        <View style={s.avatarDot} />
-      )}
+      {item.role === 'assistant' && <View style={s.avatarDot} />}
       <View style={s.msgCol}>
         <View style={[s.bubble, item.role === 'user' ? s.bubbleUser : s.bubbleAI]}>
           <Text style={[s.bubbleText, item.role === 'user' ? s.textUser : s.textAI]}>
-            {item.content}
+            {item.text}
           </Text>
         </View>
-        <Text style={[s.ts, item.role === 'user' ? s.tsRight : s.tsLeft]}>{formatTime(item.ts)}</Text>
+        <Text style={[s.ts, item.role === 'user' ? s.tsRight : s.tsLeft]}>
+          {formatTime(item.ts)}
+        </Text>
       </View>
     </View>
   ), [])
 
   return (
     <SafeAreaView style={s.root} edges={['top']}>
+      {/* ── Header ── */}
       <View style={s.header}>
         <View>
-          <Text style={s.eyebrow}>AI</Text>
-          <Text style={s.title}>Marcus Intelligence</Text>
+          <Text style={s.eyebrow}>CENTURION · AI ASSISTANT</Text>
+          <Text style={s.title}>M A R C U S</Text>
         </View>
         <TouchableOpacity
           style={s.clearBtn}
@@ -184,7 +162,7 @@ export default function AIScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Recommended courses strip */}
+      {/* ── Recommended courses strip ── */}
       {!loadingSuggestions && suggestions.length > 0 && (
         <View style={s.suggestionsBar}>
           <Text style={s.suggestionsLabel}>RECOMMANDÉ POUR VOUS</Text>
@@ -198,18 +176,24 @@ export default function AIScreen() {
               <View style={sc.chip}>
                 <Text style={sc.chipNum}>{String(index + 1).padStart(2, '0')}</Text>
                 <Text style={sc.chipTitle} numberOfLines={2}>{item.title}</Text>
-                {item.reason ? <Text style={sc.chipReason} numberOfLines={1}>{item.reason}</Text> : null}
+                {item.reason ? (
+                  <Text style={sc.chipReason} numberOfLines={2}>{item.reason}</Text>
+                ) : null}
               </View>
             )}
           />
         </View>
       )}
 
-      {/* Quick prompts — only shown when conversation is fresh */}
+      {/* ── Quick prompts — only on fresh chat ── */}
       {messages.length === 1 && !loading && (
         <View style={s.quickPromptsWrap}>
           <Text style={s.quickPromptsLabel}>QUESTIONS RAPIDES</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.quickPromptsScroll}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={s.quickPromptsScroll}
+          >
             {QUICK_PROMPTS.map(prompt => (
               <TouchableOpacity
                 key={prompt}
@@ -227,7 +211,11 @@ export default function AIScreen() {
         </View>
       )}
 
-      <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
+      <KeyboardAvoidingView
+        style={s.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={0}
+      >
         <FlatList
           ref={listRef}
           data={messages}
@@ -240,12 +228,13 @@ export default function AIScreen() {
               <View style={s.avatarDot} />
               <View style={[s.bubble, s.bubbleAI, s.typingBubble]}>
                 <ActivityIndicator size="small" color={colors.gold2} />
-                <Text style={s.typingText}>Marcus réfléchit…</Text>
+                <Text style={s.typingText}>MARCUS réfléchit…</Text>
               </View>
             </View>
           ) : null}
         />
 
+        {/* ── Input ── */}
         <View style={s.inputRow}>
           <TextInput
             style={s.input}
@@ -256,14 +245,24 @@ export default function AIScreen() {
             multiline
             returnKeyType="send"
             blurOnSubmit
-            onSubmitEditing={sendMessage}
+            onSubmitEditing={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+              sendWithContent(input)
+            }}
           />
           <TouchableOpacity
             style={[s.sendBtn, (!input.trim() || loading) && s.sendDisabled]}
-            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); sendMessage() }}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+              sendWithContent(input)
+            }}
             disabled={!input.trim() || loading}
+            activeOpacity={0.8}
           >
-            <Text style={s.sendIcon}>↑</Text>
+            {loading
+              ? <ActivityIndicator size="small" color="#0A0A0A" />
+              : <Text style={s.sendIcon}>↑</Text>
+            }
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -272,49 +271,96 @@ export default function AIScreen() {
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
-  flex: { flex: 1 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24, paddingTop: 28, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: colors.border },
-  eyebrow: { fontFamily: 'Courier New', fontSize: 9, letterSpacing: 3, color: colors.muted, marginBottom: 4 },
-  title: { fontSize: 28, fontWeight: '900', color: colors.fg, letterSpacing: -0.8 },
-  clearBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  root:  { flex: 1, backgroundColor: colors.bg },
+  flex:  { flex: 1 },
+
+  header: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: 24, paddingTop: 28, paddingBottom: 16,
+    borderBottomWidth: 1, borderBottomColor: colors.border,
+  },
+  eyebrow: {
+    fontFamily: 'Courier New', fontSize: 8, letterSpacing: 3,
+    color: colors.gold, marginBottom: 4, opacity: 0.8,
+  },
+  title: {
+    fontSize: 26, fontWeight: '900', color: colors.gold2,
+    letterSpacing: 6,
+  },
+  clearBtn: {
+    borderWidth: 1, borderColor: colors.border, borderRadius: 8,
+    width: 36, height: 36, alignItems: 'center', justifyContent: 'center',
+  },
   clearIcon: { fontSize: 16, color: colors.dim },
-  quickPromptsWrap: { borderBottomWidth: 1, borderBottomColor: colors.border, paddingTop: 12, paddingBottom: 8 },
-  quickPromptsLabel: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 3, color: colors.muted, paddingHorizontal: 20, marginBottom: 10 },
-  quickPromptsScroll: { paddingHorizontal: 16, gap: 8 },
-  quickPrompt: { backgroundColor: colors.bg1, borderWidth: 1, borderColor: 'rgba(167,139,250,0.25)', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, maxWidth: 220 },
-  quickPromptText: { fontSize: 12, color: colors.fg2, lineHeight: 17 },
+
   suggestionsBar: { borderBottomWidth: 1, borderBottomColor: colors.border, paddingVertical: 12 },
-  suggestionsLabel: { fontFamily: 'Courier New', fontSize: 8, letterSpacing: 3, color: colors.muted, paddingHorizontal: 20, marginBottom: 10 },
+  suggestionsLabel: {
+    fontFamily: 'Courier New', fontSize: 8, letterSpacing: 3,
+    color: colors.muted, paddingHorizontal: 20, marginBottom: 10,
+  },
+
+  quickPromptsWrap: {
+    borderBottomWidth: 1, borderBottomColor: colors.border,
+    paddingTop: 12, paddingBottom: 8,
+  },
+  quickPromptsLabel: {
+    fontFamily: 'Courier New', fontSize: 8, letterSpacing: 3,
+    color: colors.muted, paddingHorizontal: 20, marginBottom: 10,
+  },
+  quickPromptsScroll: { paddingHorizontal: 16, gap: 8 },
+  quickPrompt: {
+    backgroundColor: colors.bg1,
+    borderWidth: 1, borderColor: 'rgba(196,150,58,0.2)',
+    borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, maxWidth: 220,
+  },
+  quickPromptText: { fontSize: 12, color: colors.fg2, lineHeight: 17 },
+
   list: { padding: 16, gap: 4, paddingBottom: 24 },
-  msgWrap: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginBottom: 8 },
+
+  msgWrap:     { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginBottom: 8 },
   msgWrapUser: { justifyContent: 'flex-end' },
-  msgWrapAI: { justifyContent: 'flex-start' },
-  avatarDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.gold, marginBottom: 16, flexShrink: 0 },
+  msgWrapAI:   { justifyContent: 'flex-start' },
+
+  avatarDot: {
+    width: 8, height: 8, borderRadius: 4,
+    backgroundColor: colors.gold, marginBottom: 16, flexShrink: 0,
+  },
+
   msgCol: { maxWidth: '80%', gap: 3 },
-  bubble: { borderRadius: 16, padding: 14 },
+
+  bubble:     { borderRadius: 16, padding: 14 },
   bubbleUser: { backgroundColor: colors.gold, borderBottomRightRadius: 4 },
-  bubbleAI: { backgroundColor: colors.bg1, borderWidth: 1, borderColor: colors.border, borderBottomLeftRadius: 4 },
+  bubbleAI:   {
+    backgroundColor: colors.bg1,
+    borderWidth: 1, borderColor: colors.border,
+    borderBottomLeftRadius: 4,
+  },
+
   bubbleText: { fontSize: 15, lineHeight: 22 },
-  textUser: { color: '#0A0A0A', fontWeight: '600' },
-  textAI: { color: colors.fg },
-  ts: { fontFamily: 'Courier New', fontSize: 9, color: colors.dim, letterSpacing: 0.5 },
-  tsLeft: { textAlign: 'left', marginLeft: 4 },
+  textUser:   { color: '#0A0A0A', fontWeight: '600' },
+  textAI:     { color: colors.fg },
+
+  ts:      { fontFamily: 'Courier New', fontSize: 9, color: colors.dim, letterSpacing: 0.5 },
+  tsLeft:  { textAlign: 'left', marginLeft: 4 },
   tsRight: { textAlign: 'right', marginRight: 4 },
+
   typingBubble: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 },
-  typingText: { fontFamily: 'Courier New', fontSize: 10, color: colors.muted, letterSpacing: 0.5 },
+  typingText:   { fontFamily: 'Courier New', fontSize: 10, color: colors.gold, letterSpacing: 0.5 },
+
   inputRow: {
     flexDirection: 'row', alignItems: 'flex-end', gap: 10,
     padding: 16, borderTopWidth: 1, borderTopColor: colors.border,
     backgroundColor: colors.bg,
   },
   input: {
-    flex: 1, backgroundColor: colors.bg1, borderWidth: 1, borderColor: colors.border,
+    flex: 1, backgroundColor: colors.bg1,
+    borderWidth: 1, borderColor: colors.border,
     borderRadius: 20, paddingHorizontal: 16, paddingVertical: 12,
     color: colors.fg, fontSize: 15, maxHeight: 120,
   },
   sendBtn: {
-    width: 44, height: 44, borderRadius: 22, backgroundColor: colors.gold,
+    width: 44, height: 44, borderRadius: 22,
+    backgroundColor: colors.gold,
     alignItems: 'center', justifyContent: 'center',
   },
   sendDisabled: { opacity: 0.35 },
@@ -322,8 +368,12 @@ const s = StyleSheet.create({
 })
 
 const sc = StyleSheet.create({
-  chip: { width: 160, backgroundColor: colors.bg1, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 12, gap: 4 },
-  chipNum: { fontFamily: 'Courier New', fontSize: 10, color: colors.gold2, letterSpacing: 1 },
-  chipTitle: { fontSize: 13, fontWeight: '700', color: colors.fg, lineHeight: 17 },
+  chip: {
+    width: 160, backgroundColor: colors.bg1,
+    borderWidth: 1, borderColor: 'rgba(196,150,58,0.2)',
+    borderRadius: 10, padding: 12, gap: 4,
+  },
+  chipNum:    { fontFamily: 'Courier New', fontSize: 10, color: colors.gold2, letterSpacing: 1 },
+  chipTitle:  { fontSize: 13, fontWeight: '700', color: colors.fg, lineHeight: 17 },
   chipReason: { fontSize: 11, color: colors.dim, lineHeight: 15 },
 })

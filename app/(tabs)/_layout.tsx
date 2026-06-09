@@ -10,7 +10,7 @@ type TabConfig = { icon: string; label: string }
 const TAB_CONFIG: Record<string, TabConfig> = {
   index:    { icon: '⌂', label: 'Accueil' },
   courses:  { icon: '▶', label: 'Cours' },
-  ai:       { icon: '◈', label: 'AI' },
+  ai:       { icon: '◈', label: 'MARCUS' },
   podcasts: { icon: '◉', label: 'Podcasts' },
   profile:  { icon: '◯', label: 'Profil' },
 }
@@ -88,11 +88,11 @@ const t = StyleSheet.create({
     width: 20, height: 2, borderRadius: 1,
     backgroundColor: colors.gold,
   },
-  indicatorAI: { backgroundColor: colors.purple },
+  indicatorAI: { backgroundColor: colors.gold },
   iconWrap: { position: 'relative' },
   icon: { fontSize: 16, color: colors.dim },
   iconActive: { color: colors.gold2 },
-  iconAI: { color: colors.purple },
+  iconAI: { color: colors.gold2 },
   badge: {
     position: 'absolute', top: -4, right: -8,
     minWidth: 16, height: 16, borderRadius: 8,
@@ -104,7 +104,7 @@ const t = StyleSheet.create({
   badgeText: { fontSize: 8, fontWeight: '900', color: '#fff', letterSpacing: 0 },
   label: { fontFamily: 'Courier New', fontSize: 7, letterSpacing: 0.5, color: colors.dim },
   labelActive: { color: colors.gold2 },
-  labelAI: { color: colors.purple },
+  labelAI: { color: colors.gold2 },
 })
 
 const s = StyleSheet.create({
